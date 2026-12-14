@@ -3,12 +3,12 @@ import test from 'node:test';
 import {
   awcProvider, conaguaProvider, createProviderFetch, ecccProvider, nwsProvider, loadClimateNetStation, loadEcccStation, loadHydrometAmStation, loadIemStation,
   loadNdbcStation, loadRawsStation, loadSnotelStation, loadWuPwsStation, loadSynopticStation, loadAmbientStation, memoryCache,
-  parseAmbientDeviceObservation, parseAprsWxPacket, parseAvalancheCanadaMeasurements,
+  parseAmbientDeviceObservation, parseAprsWxPacket, parseAvalancheCanadaMeasurements, parseAvalancheCanadaStations,
   parseAwcMetarEntry, parseClimateNetDeviceList, parseClimateNetGraph, parseClimateNetLatest, parseConaguaEmaObservation, parseEcccSwobRealtime,
   parseEcccSwobStations, parseIemCurrentRow, parseIemNetworkGeoJson,
   parseNdbcLatestObs, parseNdbcRealtime2, parseNwsLatestObservation,
-  parseNwsStationsCollection, parseOgimetSynopBatch, parseOgimetSynopLine, parseRawsFeature, parseSnotelDataResponse,
-  parseSnotelStationsList, parseSynopticLatest, parseSynopticStationEntry, parseWindyPwsResponse,
+  parseNwsStationsCollection, parseOgimetSynopBatch, parseOgimetSynopLine, parseRawsFeature, parseSnowObsCurrentGeoJson, parseSnotelDataResponse,
+  parseSnotelStationsList, parseSynopticLatest, parseSynopticStationEntry, parseWindGuruStationsList, parseWindsMobiEntry, parseWindyPwsResponse,
   parseWuNearLocations, parseWuPwsCurrent, resolveSynopticToken, selectSynopticToken,
   classifySynopticError, classifySynopticResponse, synopticProvider, wundergroundProvider, ambientProvider,
 } from '../dist/index.js';
@@ -562,4 +562,70 @@ test('NDBC logs explicit history fallback diagnostics when realtime2 fails and f
   assert.equal(fallbackEvent.level, 'warn');
   assert.equal(fallbackEvent.code, 'upstream_failure');
   assert.equal(fallbackEvent.detail.stationId, '41009');
+});
+
+test('upstream discovery parsers null invalid non-IANA timeZones so stations survive contract validation', async () => {
+  const { parseCatalogueStation } = await import('@stations/contracts');
+  const badTz = 'Not/A_Real_Zone';
+
+  const syn = parseSynopticStationEntry({
+    STID: 'TEST1', NAME: 'Synoptic Bad TZ', LATITUDE: '47.45', LONGITUDE: '-122.31',
+    TIMEZONE: badTz, OBSERVATIONS: { wind_speed_value_1: { value: 3, date_time: time } },
+  });
+  assert.equal(syn.station.timeZone, null);
+  assert.ok(parseCatalogueStation(syn.station));
+
+  const nws = parseNwsStationsCollection(JSON.stringify({
+    features: [{
+      geometry: { coordinates: [-122.31, 47.45] },
+      properties: { stationIdentifier: 'KSEA', name: 'Seattle', timeZone: badTz, provider: 'ASOS' },
+    }],
+  }));
+  assert.equal(nws.length, 1);
+  assert.equal(nws[0].timeZone, null);
+  assert.ok(parseCatalogueStation(nws[0]));
+
+  const iem = parseIemNetworkGeoJson(JSON.stringify({
+    features: [{
+      geometry: { coordinates: [-122.31, 47.45] },
+      properties: { sid: 'SEA', sname: 'Seattle', tzname: badTz, state: 'WA', archive_end: null },
+    }],
+  }), 'WA_ASOS');
+  assert.equal(iem.length, 1);
+  assert.equal(iem[0].timeZone, null);
+  assert.ok(parseCatalogueStation(iem[0]));
+
+  const wg = parseWindGuruStationsList(JSON.stringify([
+    { id_station: '42', name: 'WG Bad TZ', lat: 47.45, lon: -122.31, timezone: badTz, seconds_alive: 120 },
+  ]));
+  assert.equal(wg.length, 1);
+  assert.equal(wg[0].timeZone, null);
+  assert.ok(parseCatalogueStation(wg[0]));
+
+  const avCa = parseAvalancheCanadaStations(JSON.stringify([
+    { id: '101', name: 'AvCa Bad TZ', latitude: 50.1, longitude: -122.9, timezone: badTz },
+  ]));
+  assert.equal(avCa.length, 1);
+  assert.equal(avCa[0].timeZone, null);
+  assert.ok(parseCatalogueStation(avCa[0]));
+
+  const snowObs = parseSnowObsCurrentGeoJson(JSON.stringify({
+    features: [{
+      properties: {
+        stid: 'NW1', source: 'nwac', name: 'NWAC Bad TZ', timezone: badTz,
+        latitude: 47.4, longitude: -121.5,
+        data: { date_time: time, wind_speed: 10 },
+      },
+    }],
+  }), 'NWAC', 'token', now);
+  assert.equal(snowObs.length, 1);
+  assert.equal(snowObs[0].station.timeZone, null);
+  assert.ok(parseCatalogueStation(snowObs[0].station));
+
+  const wm = parseWindsMobiEntry({
+    _id: 'wm-bad-tz', name: 'WM Bad TZ', loc: { coordinates: [-122.31, 47.45] },
+    tz: badTz, last: { _id: Math.floor(now / 1000), 'w-avg': 12 },
+  });
+  assert.equal(wm.station.timeZone, null);
+  assert.ok(parseCatalogueStation(wm.station));
 });

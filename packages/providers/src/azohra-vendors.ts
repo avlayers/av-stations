@@ -377,7 +377,7 @@ async function probeWindnerdStationInit(
           elevationM,
           country,
           region: null,
-          timeZone: loc.timeZone,
+          timeZone: validIanaTimeZone(loc.timeZone),
           pageUrl: windnerdStationUrl(stationKey),
           category: 'freeflight',
           declaredFavorableDirections: loc.declaredFavorableDirections,

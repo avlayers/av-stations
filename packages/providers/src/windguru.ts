@@ -18,6 +18,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -158,10 +159,7 @@ export function parseWindGuruStationsList(text: string): CatalogueStation[] {
 
     const alt = finiteNumber(row.alt ?? row.elevation);
     const elevationM = alt !== null ? plausibleElevationM(Math.round(alt)) : null;
-    const tz =
-      typeof row.timezone === 'string' && row.timezone.trim()
-        ? row.timezone.trim()
-        : null;
+    const tz = validIanaTimeZone(row.timezone);
     const spot = typeof row.spotname === 'string' ? row.spotname.trim() : '';
     const rawName = typeof row.name === 'string' ? row.name.trim() : '';
     const name =

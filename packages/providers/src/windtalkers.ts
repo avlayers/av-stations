@@ -19,6 +19,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -918,7 +919,7 @@ async function discoverAviationWxStations(
         elevationM,
         country: inferRegionCode({ latitude, longitude }, id.startsWith('cy') ? 'CA' : 'US'),
         region: null,
-        timeZone: typeof row.timezone === 'string' && row.timezone.trim() ? row.timezone.trim() : null,
+        timeZone: validIanaTimeZone(row.timezone),
         pageUrl: typeof row.url === 'string' && row.url.startsWith('http') ? row.url : `https://${id}.aviationwx.org/`,
         category: 'freeflight',
         capabilities: {

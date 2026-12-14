@@ -18,6 +18,7 @@ import {
   serializeCatalogueNdjson,
   toPublicCatalogueStation,
   toPublicStationCatalogue,
+  validIanaTimeZone,
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
@@ -569,7 +570,15 @@ export async function crawlCatalogue(options = {}) {
         log(`[warn] ${vendor} failed: ${error instanceof Error ? error.message : String(error)}`);
         discovered = seeds.filter(station => station.vendor === vendor);
       }
-      const parsed = discovered.map(parseCatalogueStation);
+      const parsed = discovered.map(rawStation => {
+        if (rawStation && typeof rawStation === 'object') {
+          const sanitizedTimeZone = validIanaTimeZone(rawStation.timeZone);
+          if (sanitizedTimeZone !== rawStation.timeZone) {
+            return parseCatalogueStation({ ...rawStation, timeZone: sanitizedTimeZone });
+          }
+        }
+        return parseCatalogueStation(rawStation);
+      });
       const hasInvalidRows = parsed.some(station => station === null);
       const hasAuthDenied = diagnostics.some(entry => entry.outcome === 'auth_denied');
       const hasErrorDiagnostics = diagnostics.some(

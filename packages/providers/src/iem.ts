@@ -32,6 +32,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -147,10 +148,7 @@ export function parseIemNetworkGeoJson(text: string, fallbackNetwork?: string): 
         : plausibleElevationM(
             Math.round(network === 'USCRN' ? elevRaw * FEET_TO_METERS : elevRaw),
           );
-    const tz =
-      typeof props.tzname === 'string' && props.tzname.trim()
-        ? props.tzname.trim()
-        : null;
+    const tz = validIanaTimeZone(props.tzname);
     const name =
       typeof props.sname === 'string' && props.sname.trim()
         ? props.sname.trim()
