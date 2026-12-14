@@ -21,6 +21,7 @@ const CANDIDATE_LIMIT = 90;
 
 export interface NearbyWindObservation {
   readonly station: Extract<Station, { status: 'ok' }>;
+  readonly shortName: string | null;
   readonly category: StationCategory;
   /** Vendor defaults apply only when the catalogue does not declare a category. */
   readonly categorySource: 'catalogue' | 'vendor-default';
@@ -164,6 +165,7 @@ export async function loadNearbyWind(
       }
       observations.push({
         station,
+        shortName: candidate.shortName ?? null,
         category: candidate.category ?? defaultCategoryForVendor(candidate.vendor),
         categorySource: candidate.category == null ? 'vendor-default' : 'catalogue',
         landform: candidate.landform ?? null,

@@ -17,6 +17,7 @@
   let snapshot: WindyDataSnapshot | null = null;
   let nowMs = 0;
   let windMetric = metrics.wind;
+  let stationMetrics = { wind: metrics.wind, temp: metrics.temp, elevation: metrics.elevation };
   let ticker: number | undefined;
   let data: ReturnType<typeof createWindyData> | null = null;
   let markers: ReturnType<typeof createStationMarkers> | null = null;
@@ -36,7 +37,7 @@
     viewportDirty = false;
     markers?.update(snapshot.entries, windMetric, nowMs, selectedUid);
     const entry = snapshot.entries.find(item => item.station.uid === selectedUid);
-    if (entry) popup?.update(entry, windMetric, nowMs);
+    if (entry) popup?.update(entry, stationMetrics, nowMs);
     else popup?.close();
     if (entry && focusPopup) popup?.focus();
     focusPopup = false;
@@ -93,6 +94,7 @@
   function metricChanged() {
     nowMs = performance.now();
     windMetric = metrics.wind;
+    stationMetrics = { wind: metrics.wind, temp: metrics.temp, elevation: metrics.elevation };
     scheduleRender();
   }
 
@@ -123,11 +125,10 @@
       client: createStationsClient({ baseUrl: process.env.STATIONS_API_BASE_URL }),
       // Lean wind-only catalogue: a pre-compressed projection instead of tens of MB.
       catalogueProfile: 'live',
+      apiBaseUrl: process.env.STATIONS_API_BASE_URL,
       maxConcurrentRequests: DEFAULT_MAX_CONCURRENT_REQUESTS,
       // Warm visits paint the last stations and readings before the network resolves.
-      snapshotStore: createIndexedDbSnapshotStore({
-        databaseName: `stations-windy:${process.env.STATIONS_API_BASE_URL}`,
-      }),
+      snapshotStore: createIndexedDbSnapshotStore(),
       onChange(next) {
         snapshot = next;
         nowMs = performance.now();

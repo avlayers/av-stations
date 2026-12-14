@@ -807,7 +807,7 @@ function buildTileModels(center: Position, nowMs: number): TileModel[] {
 
     tiles.push({
       uid: station.id,
-      name: station.name,
+      name: entry.shortName ?? station.name,
       category,
       landform: entry.landform,
       terrain: terrainForStation(station, category),
