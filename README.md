@@ -52,6 +52,7 @@ Read in this order; each layer owns one set of facts:
 | [Contracts](docs/toolkit-contracts.md) | Units, absence, freshness, terminology |
 | [Development](docs/toolkit-development.md) | Providers, crawl, explorer, checks |
 | [Deploy](docs/deploy.md) | Cloudflare Worker, R2 catalogue, secrets, pipelines |
+| [Roadmap](docs/roadmap.md) | Planned work synced with open issues |
 
 Package READMEs: [`geography`](packages/geography/README.md) ·
 [`contracts`](packages/contracts/README.md) ·

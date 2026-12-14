@@ -27,6 +27,7 @@ and UI.
 | [docs/toolkit-serving.md](docs/toolkit-serving.md) | HTTP routes, credentials, cache, batching, deploy |
 | [docs/toolkit-contracts.md](docs/toolkit-contracts.md) | Units, absence, freshness, terminology |
 | [docs/toolkit-development.md](docs/toolkit-development.md) | Providers, crawl, explorer, verify |
+| [docs/roadmap.md](docs/roadmap.md) | Planned work synced with open issues |
 | `packages/*/README.md` | Package purpose, snippet, ownership, next-layer links |
 | [packages/providers/docs/transport.md](packages/providers/docs/transport.md) | Retry and rate-limit internals |
 
