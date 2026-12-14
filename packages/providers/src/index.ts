@@ -34,6 +34,7 @@ export type {
   DiscoveryMode,
   DiscoveryRegionLedger,
   ProviderCredentials,
+  ProviderManifest,
   ProviderStationDefaults,
   StationNetworkProvider,
 } from './types.ts';
@@ -236,44 +237,56 @@ export {
 } from './conagua.ts';
 
 export {
-  AMBIENT_DEVICES_URL,
-  DEFAULT_SYNOPTIC_WITHIN_MINUTES,
   FINDU_NEAR_WX_URL,
   FINDU_RAW_WX_URL,
+  cwopProvider,
+  loadCwopStation,
+  parseAprsWxPacket,
+} from './cwop.ts';
+
+export {
+  DEFAULT_SYNOPTIC_WITHIN_MINUTES,
   SYNOPTIC_AUTH_URL,
   SYNOPTIC_LATEST_URL,
   SYNOPTIC_US_STATE_BATCHES,
-  WINDY_PWS_URL,
-  WU_PWS_CURRENT_URL,
-  WU_PWS_NEAR_URL,
-  ambientProvider,
   classifySynopticError,
   classifySynopticResponse,
-  cwopProvider,
-  loadAmbientStation,
-  loadCwopStation,
   loadSynopticStation,
-  loadWindyStation,
-  loadWuPwsStation,
-  parseAmbientDeviceObservation,
-  parseAprsWxPacket,
   parseSynopticLatest,
   parseSynopticLatestStations,
   parseSynopticStationEntry,
-  parseWindyPwsResponse,
-  parseWuNearLocations,
-  parseWuPwsCurrent,
   resolveSynopticToken,
   selectSynopticToken,
   synopticProvider,
-  windyProvider,
-  wundergroundProvider,
   type SynopticClassifiedResponse,
   type SynopticParsedStation,
   type SynopticQueryDiagnostic,
   type SynopticQueryOutcome,
   type SynopticSelectedToken,
-} from './cwop.ts';
+} from './synoptic.ts';
+
+export {
+  WU_PWS_CURRENT_URL,
+  WU_PWS_NEAR_URL,
+  loadWuPwsStation,
+  parseWuNearLocations,
+  parseWuPwsCurrent,
+  wundergroundProvider,
+} from './wunderground.ts';
+
+export {
+  AMBIENT_DEVICES_URL,
+  ambientProvider,
+  loadAmbientStation,
+  parseAmbientDeviceObservation,
+} from './ambient.ts';
+
+export {
+  WINDY_PWS_URL,
+  loadWindyStation,
+  parseWindyPwsResponse,
+  windyProvider,
+} from './windy.ts';
 
 export {
   ARMENIA_WMO_SYNOP_STATIONS,

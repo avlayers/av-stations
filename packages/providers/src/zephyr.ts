@@ -176,6 +176,19 @@ export const loadZephyrStation = defineStationAdapter<ZephyrStationConfig, Zephy
 export const zephyrProvider: StationNetworkProvider = {
   vendor: 'zephyr',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: ZEPHYR_CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'zephyr');
     const batches: CatalogueStation[][] = [seeds];

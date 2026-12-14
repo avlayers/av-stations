@@ -208,6 +208,19 @@ const coverage: Coverage = { kind: 'global' };
 export const windGuruProvider: StationNetworkProvider = {
   vendor: 'windguru',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   defaults: {
     capabilities: {
       gustLull: true,

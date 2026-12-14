@@ -222,6 +222,19 @@ const coverage: Coverage = { kind: 'global' };
 export const openWindMapProvider: StationNetworkProvider = {
   vendor: 'openwindmap',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 240,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   defaults: {
     capabilities: {
       gustLull: true,

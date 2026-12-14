@@ -58,7 +58,7 @@ const FILE_NAMES = {
   liveGeojson: 'stations.live.geojson.gz',
 };
 
-const REQUIRED_VENDOR_LOCATORS = {
+export const REQUIRED_VENDOR_LOCATORS = {
   windnerd: {
     fields: ['locationId'],
     valid: loc => Number.isSafeInteger(Number(loc.locationId)) && Number(loc.locationId) > 0,

@@ -427,6 +427,20 @@ export const loadHilltopStation = defineStationAdapter<HilltopStationConfig, Hil
 export const hilltopProvider: StationNetworkProvider = {
   vendor: 'hilltop',
   coverage,
+  manifest: {
+    discoveryMode: 'disabled',
+    secretEnvVars: [],
+    requiredLocatorKeys: ['baseUrl', 'siteName'],
+    defaultCapabilities: {
+      gustLull: false,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: HILLTOP_CACHE_TTL_SECONDS,
+  },
+  discoveryMode: 'disabled',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'hilltop');
     const batches: CatalogueStation[][] = [seeds];

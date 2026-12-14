@@ -8,7 +8,7 @@ import {
   resolveSynopticWithinMinutes,
   selectSynopticToken,
   synopticStationCacheKey,
-} from './cwop.ts';
+} from './synoptic.ts';
 import { cacheIdentity, credentialCacheScope } from './freeflight-observations.ts';
 import { isRecord } from './observation-values.ts';
 import { fetchUpstreamText, resolveEnvironment } from './server.ts';

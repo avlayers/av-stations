@@ -238,6 +238,19 @@ const coverage: Coverage = { kind: 'global' };
 export const awcProvider: StationNetworkProvider = {
   vendor: 'awc',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   defaults: {
     capabilities: {
       gustLull: true,

@@ -339,6 +339,19 @@ interface WindsMobiBoxTask {
 export const windsMobiProvider: StationNetworkProvider = {
   vendor: 'windsmobi',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   discoveryMode: 'enumerated',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windsmobi');

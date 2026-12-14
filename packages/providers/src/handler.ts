@@ -49,7 +49,7 @@ import {
   resolveSynopticWithinMinutes,
   selectSynopticToken,
   synopticStationCacheKey,
-} from './cwop.ts';
+} from './synoptic.ts';
 import { cacheIdentity, credentialCacheScope } from './freeflight-observations.ts';
 import { createStationCache, type StationCachePolicy, type StationCacheResult, type StationRequestContext } from './station-cache.ts';
 import {
@@ -150,7 +150,7 @@ function stationForAlternateSource(
   primary: CatalogueStation,
   alt: AlternateStationSource,
 ): CatalogueStation {
-  const defaults = providerForVendor(alt.vendor)?.defaults;
+  const manifest = providerForVendor(alt.vendor)?.manifest;
   return {
     ...primary,
     uid: alt.uid,
@@ -158,8 +158,8 @@ function stationForAlternateSource(
     nativeId: alt.nativeId,
     locator: alt.locator,
     capabilities: alt.capabilities,
-    samplingWindowSeconds: defaults?.samplingWindowSeconds ?? primary.samplingWindowSeconds,
-    recommendedPollSeconds: defaults?.recommendedPollSeconds ?? primary.recommendedPollSeconds,
+    samplingWindowSeconds: manifest?.samplingWindowSeconds ?? primary.samplingWindowSeconds,
+    recommendedPollSeconds: manifest?.recommendedPollSeconds ?? primary.recommendedPollSeconds,
     alternateSources: undefined,
   };
 }

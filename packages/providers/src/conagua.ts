@@ -203,6 +203,19 @@ const coverage: Coverage = { kind: 'global' };
 export const conaguaProvider: StationNetworkProvider = {
   vendor: 'conagua',
   coverage,
+  manifest: {
+    discoveryMode: 'disabled',
+    secretEnvVars: [],
+    requiredLocatorKeys: ['endpointUrl'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   discoveryMode: 'disabled',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(

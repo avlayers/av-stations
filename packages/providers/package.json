@@ -84,6 +84,22 @@
       "types": "./dist/cwop.d.ts",
       "import": "./dist/cwop.js"
     },
+    "./synoptic": {
+      "types": "./dist/synoptic.d.ts",
+      "import": "./dist/synoptic.js"
+    },
+    "./wunderground": {
+      "types": "./dist/wunderground.d.ts",
+      "import": "./dist/wunderground.js"
+    },
+    "./ambient": {
+      "types": "./dist/ambient.d.ts",
+      "import": "./dist/ambient.js"
+    },
+    "./windy": {
+      "types": "./dist/windy.d.ts",
+      "import": "./dist/windy.js"
+    },
     "./armenia": {
       "types": "./dist/armenia.d.ts",
       "import": "./dist/armenia.js"

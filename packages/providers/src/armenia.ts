@@ -331,6 +331,19 @@ const coverage: Coverage = { kind: 'global' };
 export const climatenetProvider: StationNetworkProvider = {
   vendor: 'climatenet',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: false,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 900,
+    recommendedPollSeconds: CLIMATENET_CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'climatenet');
     const batches: CatalogueStation[][] = [seeds];
