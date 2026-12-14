@@ -100,6 +100,11 @@
     markers?.refreshColors();
   }
 
+  function onlineChanged() {
+    if (!data || !enabled || document.hidden) return;
+    if (snapshot?.catalogueStatus === 'error') data.refresh();
+  }
+
   onMount(() => {
     markers = createStationMarkers(map, uid => {
       const keyboardFocus = document.activeElement?.classList.contains('stations-marker');
@@ -134,6 +139,7 @@
     broadcast.on('metricChanged', metricChanged);
     broadcast.on('redrawLayers', colorsChanged);
     document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener?.('online', onlineChanged);
     visibilityChanged();
 
     return () => {
@@ -141,6 +147,7 @@
       cancelRender();
       window.clearInterval(ticker);
       document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener?.('online', onlineChanged);
       broadcast.off('metricChanged', metricChanged);
       broadcast.off('redrawLayers', colorsChanged);
       stopViewport();

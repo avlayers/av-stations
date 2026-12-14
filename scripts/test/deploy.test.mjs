@@ -3,7 +3,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
 import { parseStationCatalogueJson } from '@stations/contracts';
-import { buildDeployArtifacts } from '../export-deploy-catalogue.mjs';
+import { buildDeployArtifacts, putObjectArgs } from '../export-deploy-catalogue.mjs';
 import { CHECKPOINTS_KEY, isMissingObject } from '../sync-crawl-checkpoints.mjs';
 import { planWorkerSecrets } from '../sync-worker-secrets.mjs';
 import { readWorkerConfig } from '../workspace.mjs';
@@ -101,4 +101,32 @@ test('planWorkerSecrets sets present names, removes stale ones and skips the res
   const untouched = planWorkerSecrets(names, {}, []);
   assert.deepEqual(untouched.patch, {});
   assert.deepEqual(untouched.absent, names);
+});
+
+test('putObjectArgs passes --content-encoding only when the artifact declares one', () => {
+  const gzipped = putObjectArgs({
+    bucket: 'stations-catalogue-private',
+    key: 'catalogue/stations.live.json.gz',
+    file: '/tmp/stations.live.json.gz',
+    contentType: 'application/json; charset=utf-8',
+    contentEncoding: 'gzip',
+    mode: 'remote',
+  });
+  assert.deepEqual(gzipped, [
+    'r2', 'object', 'put', 'stations-catalogue-private/catalogue/stations.live.json.gz',
+    '--file', '/tmp/stations.live.json.gz',
+    '--content-type', 'application/json; charset=utf-8',
+    '--content-encoding', 'gzip',
+    '--remote',
+  ]);
+
+  const plain = putObjectArgs({
+    bucket: 'stations-catalogue-private',
+    key: 'catalogue/stations.public.json',
+    file: '/tmp/stations.public.json',
+    contentType: 'application/json; charset=utf-8',
+    mode: 'local',
+  });
+  assert.equal(plain.includes('--content-encoding'), false);
+  assert.equal(plain.at(-1), '--local');
 });

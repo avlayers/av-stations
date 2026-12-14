@@ -117,6 +117,7 @@ export function selectWindyStations(
 }
 
 const OBSERVATION_REFRESH_MS = 120_000;
+const COLD_START_MAX_ATTEMPTS = 4;
 
 function retainedStation(value: Station | null): Station | null {
   if (!value) return null;
@@ -172,6 +173,7 @@ export function createWindyData(options: WindyDataOptions) {
 
   const errorFrom = (error: unknown): StationsClientError => ({ kind: 'unknown', message: error instanceof Error ? error.message : 'Station request failed' });
   const retryDelay = (count: number) => Math.min(300_000, 60_000 * 2 ** Math.min(count - 1, 3) * (1 + Math.max(0, Math.min(1, random())) * 0.2));
+  const coldStartRetryDelay = (count: number) => Math.min(60_000, 2_000 * 2 ** Math.min(count - 1, 5) * (1 + Math.max(0, Math.min(1, random())) * 0.2));
   const touch = (uid: string, value: Retained) => {
     cache.delete(uid);
     cache.set(uid, value);
@@ -374,7 +376,16 @@ export function createWindyData(options: WindyDataOptions) {
       catalogueError = error ?? errorFrom('Invalid catalogue');
       catalogueStatus = index ? 'ready' : 'error';
       catalogueFailures += 1;
-      if (index) scheduleCatalogue(now() + retryDelay(catalogueFailures));
+      if (index) {
+        scheduleCatalogue(now() + retryDelay(catalogueFailures));
+      } else {
+        const nextAt = now() + coldStartRetryDelay(catalogueFailures);
+        if (catalogueFailures < COLD_START_MAX_ATTEMPTS) scheduleCatalogue(nextAt);
+        else {
+          clearCatalogueTimer();
+          catalogueDueAt = nextAt;
+        }
+      }
       emit();
       return;
     }
@@ -495,6 +506,10 @@ export function createWindyData(options: WindyDataOptions) {
       if (bounds && bounds.west === next.west && bounds.south === next.south && bounds.east === next.east && bounds.north === next.north && category === nextCategory) return;
       bounds = { ...next };
       category = nextCategory;
+      if (!suspended && !index && catalogueStatus === 'error' && !catalogueController && !hydrating && now() >= catalogueDueAt) {
+        void loadCatalogue();
+        return;
+      }
       if (!suspended && index && selectionTimer === undefined) selectionTimer = later(() => {
         selectionTimer = undefined;
         updateSelection();
@@ -503,7 +518,12 @@ export function createWindyData(options: WindyDataOptions) {
     },
     refresh() {
       if (suspended || destroyed) return;
-      if (!index) { void hydrateFromStore(); return; }
+      if (!index) {
+        catalogueFailures = 0;
+        clearCatalogueTimer();
+        void hydrateFromStore();
+        return;
+      }
       const at = now();
       for (const station of selected) {
         if (inFlight.has(station.uid)) continue;
@@ -532,7 +552,11 @@ export function createWindyData(options: WindyDataOptions) {
     resume() {
       if (!suspended || destroyed) return;
       suspended = false;
-      if (!index) { void hydrateFromStore(); return; }
+      if (!index) {
+        catalogueFailures = 0;
+        void hydrateFromStore();
+        return;
+      }
       if (now() >= catalogueDueAt) void loadCatalogue();
       else scheduleCatalogue(catalogueDueAt);
       updateSelection();
