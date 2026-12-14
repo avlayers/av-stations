@@ -1472,6 +1472,16 @@ export function parseWuNearLocations(
 export const wundergroundProvider: StationNetworkProvider = {
   vendor: 'wunderground',
   coverage: cwopCoverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'wunderground');
     const batches: CatalogueStation[][] = [seeds];

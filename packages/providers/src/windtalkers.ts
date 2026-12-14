@@ -946,6 +946,16 @@ const coverage: Coverage = { kind: 'global' };
 export const weatherLinkProvider: StationNetworkProvider = {
   vendor: 'weatherlink',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'weatherlink');
     const batches: CatalogueStation[][] = [seeds];

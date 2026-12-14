@@ -603,6 +603,17 @@ const coverage: Coverage = { kind: 'global' };
 export const holfuyProvider: StationNetworkProvider = {
   vendor: 'holfuy',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+      battery: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'holfuy');
     const batches: CatalogueStation[][] = [seeds];

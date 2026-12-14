@@ -15,15 +15,18 @@ import {
   type Reading,
 } from '@azohra/meteo.station';
 import {
+  UpstreamError,
+  fetchUpstreamText,
   logUpstreamFailure,
+  type ResolvedEnvironment,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
 import {
   defineStationAdapter,
+  fetchUpstreamStream,
   resolveEnvironment,
 } from './server.ts';
-import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
@@ -48,6 +51,10 @@ export const NDBC_REALTIME2_BASE_URL =
   'https://www.ndbc.noaa.gov/data/realtime2';
 
 const CACHE_TTL_SECONDS = 180;
+/** Initial byte range requested from NDBC 45-day `realtime2` files (newest rows first). */
+const NDBC_REALTIME2_RANGE_BYTES = 131_072;
+/** Hard streaming cap if an upstream ignores `Range` and sends the full 45-day file. */
+const NDBC_REALTIME2_MAX_BYTES = 1_572_864;
 
 export type NdbcStationConfig = {
   readonly station: CatalogueStation;
@@ -258,26 +265,136 @@ export function parseNdbcRealtime2(
   };
 }
 
+function realtime2RowTimestampMs(line: string): number | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  const cols = trimmed.split(/\s+/);
+  if (cols.length < 15) return null;
+  const observedAtMs = utcPartsMs(
+    Number(cols[0]),
+    Number(cols[1]),
+    Number(cols[2]),
+    Number(cols[3]),
+    Number(cols[4]),
+  );
+  if (!Number.isFinite(observedAtMs)) return null;
+  const wspdMps = parseNdbcNumber(cols[6]);
+  if (wspdMps === null || optionalWindMps(wspdMps) === null) return null;
+  return observedAtMs;
+}
+
+/**
+ * Streams the top of an NDBC `realtime2/{id}.txt` file (newest rows first),
+ * requesting an initial 128 KiB byte range and stopping once rows pass
+ * `cutoffMs` (with a 1.5 MiB hard cap when upstreams ignore `Range`).
+ */
+async function fetchNdbcRealtime2Prefix(
+  environment: ResolvedEnvironment,
+  request: {
+    readonly url: string;
+    readonly cacheKey: string;
+    readonly subject: string;
+    readonly historyHours: number;
+  },
+): Promise<string> {
+  const cached = await environment.cache.get(request.cacheKey);
+  if (cached !== null) return cached;
+
+  const response = await fetchUpstreamStream(environment, {
+    url: request.url,
+    accept: 'text/plain',
+    headers: { Range: `bytes=0-${NDBC_REALTIME2_RANGE_BYTES - 1}` },
+    subject: request.subject,
+    connectTimeoutMs: 4_000,
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new UpstreamError(`${request.subject} returned no body`);
+  }
+
+  const decoder = new TextDecoder();
+  const keptLines: string[] = [];
+  let remainder = '';
+  let totalBytes = 0;
+  let latestMs = -Infinity;
+  let stoppedEarly = false;
+  const windowMs = request.historyHours * 3_600_000;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > NDBC_REALTIME2_MAX_BYTES) {
+        await reader.cancel();
+        throw new UpstreamError(`${request.subject} exceeded the response limit`);
+      }
+
+      const chunk = remainder + decoder.decode(value, { stream: true });
+      const lines = chunk.split(/\r?\n/);
+      remainder = lines.pop() ?? '';
+
+      for (const line of lines) {
+        keptLines.push(line);
+        const observedAtMs = realtime2RowTimestampMs(line);
+        if (observedAtMs === null) continue;
+        if (observedAtMs > latestMs) latestMs = observedAtMs;
+        if (latestMs > -Infinity && observedAtMs < latestMs - windowMs) {
+          stoppedEarly = true;
+          break;
+        }
+      }
+
+      if (stoppedEarly) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  }
+
+  if (!stoppedEarly) {
+    const finalLine = remainder + decoder.decode();
+    if (finalLine) keptLines.push(finalLine);
+  }
+
+  const text = keptLines.join('\n');
+  await environment.cache.put(request.cacheKey, text, CACHE_TTL_SECONDS);
+  return text;
+}
+
 export const loadNdbcStation = defineStationAdapter<NdbcStationConfig, NdbcAdapterOptions>({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'NOAA NDBC'),
   load: async ({ station }, { environment, historyHours, mode, options }) => {
     if (mode === 'full') {
       try {
         const base = (options.realtime2BaseUrl ?? NDBC_REALTIME2_BASE_URL).replace(/\/$/, '');
-        const text = await fetchUpstreamText(environment, {
+        const text = await fetchNdbcRealtime2Prefix(environment, {
           url: `${base}/${encodeURIComponent(station.nativeId.toLowerCase())}.txt`,
-          accept: 'text/plain',
-          cacheKey: `ndbc/realtime2/${station.nativeId}`,
-          cacheTtlSeconds: CACHE_TTL_SECONDS,
+          cacheKey: `ndbc/realtime2/${station.nativeId}/${historyHours}`,
           subject: `NDBC realtime2 ${station.nativeId}`,
+          historyHours,
         });
         const parsed = parseNdbcRealtime2(text, historyHours);
         return {
           reading: parsed.reading,
           history: parsed.history,
         };
-      } catch {
-        // Fall through to latest_obs.txt
+      } catch (error) {
+        environment.logger({
+          level: 'warn',
+          code: 'upstream_failure',
+          message: `NDBC realtime2 history unavailable for ${station.nativeId}; falling back to latest_obs.txt`,
+          detail: {
+            stationId: station.nativeId,
+            error: error instanceof Error ? error.message : String(error),
+            fallback: 'latest_obs',
+          },
+        });
       }
     }
 

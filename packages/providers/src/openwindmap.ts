@@ -210,6 +210,16 @@ const coverage: Coverage = { kind: 'global' };
 export const openWindMapProvider: StationNetworkProvider = {
   vendor: 'openwindmap',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 240,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'openwindmap');
     const batches: CatalogueStation[][] = [seeds];

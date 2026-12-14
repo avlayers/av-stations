@@ -20,7 +20,9 @@ import { fetchUpstreamStream, fetchUpstreamText } from '@azohra/meteo.station/se
 import {
   formatStationUid,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
@@ -78,8 +80,8 @@ export function stationMetaFromCatalogue(
     sourceLabel,
     pageUrl: station.pageUrl,
     latitude: station.latitude,
-    longitude: station.longitude,
-    timeZone: station.timeZone,
+    longitude: normalizeBoundaryLongitude(station.longitude),
+    timeZone: validIanaTimeZone(station.timeZone),
     elevationM: station.elevationM,
     declaredFavorableDirections: station.declaredFavorableDirections
       ? station.declaredFavorableDirections.map(arc => ({ ...arc }))
@@ -95,9 +97,9 @@ function catalogueConfigIdentity(station: CatalogueStation) {
     id: station.uid,
     name: station.name,
     latitude: station.latitude,
-    longitude: station.longitude,
+    longitude: normalizeBoundaryLongitude(station.longitude),
     elevationM: station.elevationM,
-    timeZone: station.timeZone,
+    timeZone: validIanaTimeZone(station.timeZone),
     pageUrl: station.pageUrl,
   };
 }

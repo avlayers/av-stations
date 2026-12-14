@@ -479,3 +479,87 @@ test('Synoptic API keys exchange via /v2/auth and Synoptic/WU discovery parsers 
   assert.equal(wuNear[0].country, 'AM');
   assert.equal(wuNear[1].region, 'VA');
 });
+
+test('NDBC streams >600 KiB realtime2 fixtures with Range header and returns full 6h history', async () => {
+  const header = [
+    '#YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE',
+    '#yr  mo dy hr mn degT m/s  m/s     m   sec   sec degT   hPa  degC  degC  degC  nmi  hPa    ft',
+  ];
+  const baseMs = Date.parse('2026-10-26T18:00:00Z');
+  const rows = [...header];
+  // 7,500 rows (~650 KiB, exceeding the 512 KiB default fetchUpstreamText cap) newest-first, 10-minute spacing.
+  for (let i = 0; i < 7500; i += 1) {
+    const dt = new Date(baseMs - i * 10 * 60_000);
+    const yyyy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    const hh = String(dt.getUTCHours()).padStart(2, '0');
+    const mn = String(dt.getUTCMinutes()).padStart(2, '0');
+    const wspd = (5 + (i % 7) * 0.5).toFixed(1).padStart(4, ' ');
+    const gst = (7 + (i % 7) * 0.5).toFixed(1).padStart(4, ' ');
+    rows.push(`${yyyy} ${mm} ${dd} ${hh} ${mn} 180 ${wspd} ${gst}  1.2   8   5.1 190 1015.2  14.5  16.0  11.0  MM  +0.1    MM`);
+  }
+  const bigBody = rows.join('\n') + '\n';
+  assert.ok(Buffer.byteLength(bigBody, 'utf8') > 600_000, 'fixture must exceed 600 KiB');
+
+  let rangeHeader = null;
+  const loaded = await loadNdbcStation(
+    { station: station('ndbc', '41009') },
+    {
+      mode: 'full',
+      historyHours: 6,
+      environment: {
+        now: () => new Date(baseMs),
+        cache: memoryCache(),
+        logger: () => {},
+        fetch: async (_input, init) => {
+          rangeHeader = new Headers(init?.headers).get('Range');
+          // Simulate an upstream that ignores Range and returns the full >600 KiB body.
+          return new Response(bigBody, { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        },
+      },
+    },
+  );
+
+  assert.equal(rangeHeader, 'bytes=0-131071');
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.reading.observedAt, '2026-10-26T18:00:00.000Z');
+  assert.ok(loaded.history, 'expected non-null 6h history');
+  // 0h through 6h inclusive at 10-minute cadence = 37 points.
+  assert.equal(loaded.history.points.length, 37);
+  assert.equal(loaded.history.points[0].observedAt, '2026-10-26T12:00:00.000Z');
+  assert.equal(loaded.history.points[36].observedAt, '2026-10-26T18:00:00.000Z');
+});
+
+test('NDBC logs explicit history fallback diagnostics when realtime2 fails and falls back to latest_obs.txt', async () => {
+  const events = [];
+  const latestObs = '41009 28.508 -80.185 2026 10 26 18 00 180 6.0 8.0 MM MM MM MM 1015.0 MM 22.0 24.0 18.0 MM MM';
+  const loaded = await loadNdbcStation(
+    { station: station('ndbc', '41009') },
+    {
+      mode: 'full',
+      historyHours: 6,
+      environment: {
+        now: () => new Date('2026-10-26T18:00:00Z'),
+        cache: memoryCache(),
+        logger: event => { events.push(event); },
+        fetch: async input => {
+          const url = String(input instanceof Request ? input.url : input);
+          if (url.includes('/realtime2/')) {
+            return new Response('not found', { status: 404 });
+          }
+          return new Response(latestObs, { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        },
+      },
+    },
+  );
+
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.reading.windAvgMps, 6.0);
+  assert.equal(loaded.history, null);
+  const fallbackEvent = events.find(e => e.detail?.fallback === 'latest_obs');
+  assert.ok(fallbackEvent, 'expected explicit history fallback diagnostic log');
+  assert.equal(fallbackEvent.level, 'warn');
+  assert.equal(fallbackEvent.code, 'upstream_failure');
+  assert.equal(fallbackEvent.detail.stationId, '41009');
+});

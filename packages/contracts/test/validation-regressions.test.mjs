@@ -9,8 +9,10 @@ import {
   applyLandforms, classifyLandform, deduplicateCatalogueStations, defaultPlaceForStation,
   detectStationRelocations,
   enrichStationsWithLaunches,
+  normalizeBoundaryLongitude,
   parseCatalogueNdjson,
   SHORT_NAME_MAX_LENGTH,
+  validIanaTimeZone,
 } from '../dist/index.js';
 
 const station = {
@@ -446,4 +448,30 @@ test('terrain module has no circular runtime dependency on catalogue module', as
   const terrain = await import('../dist/terrain.js');
   assert.deepEqual([...terrain.LANDFORMS], ['summit', 'ridge', 'slope', 'valley', 'flat']);
   assert.equal(typeof terrain.applyLandforms, 'function');
+});
+
+test('contract boundary normalizes longitude=180 to -180 and validates IANA timeZone values', () => {
+  assert.equal(normalizeBoundaryLongitude(180), -180);
+  assert.equal(normalizeBoundaryLongitude(-180), -180);
+  assert.equal(normalizeBoundaryLongitude(44.5), 44.5);
+
+  const normalized = parseCatalogueStation({ ...station, latitude: -16.8, longitude: 180, timeZone: 'Pacific/Fiji' });
+  assert.ok(normalized);
+  assert.equal(normalized.longitude, -180);
+  assert.equal(normalized.timeZone, 'Pacific/Fiji');
+
+  const overrides = parseStationOverrides({
+    schemaVersion: 1,
+    stations: {
+      'custom:sample': { latitude: -16.8, longitude: 180 },
+    },
+  });
+  assert.equal(overrides.stations['custom:sample'].longitude, -180);
+
+  for (const invalidTz of ['Not/A_Zone', 'GMT+99', '', '   ']) {
+    assert.equal(parseCatalogueStation({ ...station, timeZone: invalidTz }), null);
+    assert.equal(validIanaTimeZone(invalidTz), null);
+  }
+  assert.equal(validIanaTimeZone(' America/Los_Angeles '), 'America/Los_Angeles');
+  assert.equal(validIanaTimeZone(null), null);
 });

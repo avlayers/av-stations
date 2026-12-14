@@ -238,6 +238,16 @@ const coverage: Coverage = { kind: 'global' };
 export const awcProvider: StationNetworkProvider = {
   vendor: 'awc',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'awc');
     const batches: CatalogueStation[][] = [seeds];

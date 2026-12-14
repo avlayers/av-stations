@@ -208,6 +208,16 @@ const coverage: Coverage = { kind: 'global' };
 export const windGuruProvider: StationNetworkProvider = {
   vendor: 'windguru',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windguru');
     const batches: CatalogueStation[][] = [seeds];
