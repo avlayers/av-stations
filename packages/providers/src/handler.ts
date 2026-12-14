@@ -29,10 +29,10 @@ import {
 } from '@stations/contracts';
 import {
   createSpatialIndex,
-  isRegionCode,
+  isCountryCode,
   parseBoundsParam,
   validPosition,
-  type RegionCode,
+  type CountryCode,
   type SpatialIndex,
 } from '@stations/geography';
 import { awcStationCacheKey } from './awc.ts';
@@ -470,9 +470,9 @@ export function createStationsApiHandler(
         return { error: 'invalid limit: expected positive integer' };
       }
 
-      const countries = parseStrictCsvFilter<RegionCode>(
+      const countries = parseStrictCsvFilter<CountryCode>(
         url.searchParams.get('country'),
-        isRegionCode,
+        isCountryCode,
       );
       if (countries === 'invalid') {
         return { error: 'invalid country filter' };

@@ -25,8 +25,10 @@ import {
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
-  inferRegionCode,
+  inferCountryCode,
+  isCountryCode,
   validPosition,
+  type CountryCode,
   type Coverage,
 } from '@stations/geography';
 import {
@@ -264,14 +266,19 @@ export function parseHolfuyWidgetJson(text: string, referenceNowMs?: number): Ho
   };
 }
 
-function normalizeHolfuyCountry(raw: unknown): string | null {
+/**
+ * Maps Holfuy country/sub-region codes (including `U1`->`US`, `C1`->`CA`, `UK`->`GB`,
+ * and standard ISO-3166-1 alpha-2 codes) to uppercase ISO-2 `CountryCode`.
+ */
+export function normalizeHolfuyCountry(raw: unknown): CountryCode | null {
   if (typeof raw !== 'string') return null;
   const code = raw.trim().toUpperCase();
+  if (!code) return null;
   if (['US', 'U1', 'UM', 'UE'].includes(code)) return 'US';
   if (['CA', 'C1', 'C2', 'C3'].includes(code)) return 'CA';
-  if (code === 'MX') return 'MX';
-  if (code === 'AM') return 'AM';
-  return code || null;
+  if (code === 'UK') return 'GB';
+  if (isCountryCode(code)) return code;
+  return null;
 }
 
 function decodeHtmlText(raw: string): string {
@@ -349,7 +356,7 @@ export function parseHolfuyStationsList(text: string): CatalogueStation[] {
     }
     if (latitude === 0 && longitude === 0) continue;
     const countryHint = normalizeHolfuyCountry(loc.countryCode ?? row.country);
-    const country = inferRegionCode({ latitude, longitude }, countryHint);
+    const country = inferCountryCode({ latitude, longitude }, countryHint);
     const elevationM = finiteNumber(loc.altitude ?? loc.elevation);
     const name =
       typeof row.name === 'string' && row.name.trim() ? row.name.trim() : `Holfuy ${nativeId}`;
@@ -442,7 +449,10 @@ export function parseHolfuyWeatherPageHtml(
   }
 
   const countryHint = normalizeHolfuyCountry(stattr.country);
-  const country = inferRegionCode({ latitude, longitude }, countryHint);
+  const country =
+    inferCountryCode({ latitude, longitude }, countryHint) ??
+    baseStation?.country ??
+    null;
   const declaredFavorableDirections =
     extractFavorableDirections(stattr.o_s, stattr.o_e, stattr.o2_s, stattr.o2_e) ??
     baseStation?.declaredFavorableDirections ??
@@ -600,15 +610,23 @@ export const loadHolfuyStation = defineStationAdapter<HolfuyStationConfig, Holfu
 
 const coverage: Coverage = { kind: 'global' };
 
+/**
+ * Holfuy intentionally retains global free-flight stations (outside the 5 crawl
+ * target regions) with their ISO-3166-1 alpha-2 `country` codes preserved.
+ */
 export const holfuyProvider: StationNetworkProvider = {
   vendor: 'holfuy',
   coverage,
+  discoveryMode: 'enumerated',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'holfuy');
     const batches: CatalogueStation[][] = [seeds];
     let discoveredGlobal = false;
+    let expectedQueries = 0;
+    let completedQueries = 0;
     if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
+      expectedQueries = 1;
       try {
         const text = await fetchUpstreamText(environment, {
           url: HOLFUY_STATIONS_LIST_URL,
@@ -617,12 +635,14 @@ export const holfuyProvider: StationNetworkProvider = {
           subject: 'Holfuy stations list',
           limitBytes: 2 * 1024 * 1024,
         });
+        completedQueries += 1;
         const baseList = parseHolfuyStationsList(text);
         const byId = new Map(baseList.map(station => [station.nativeId, station]));
+        discoveredGlobal = true;
         if (baseList.length > 50) {
-          discoveredGlobal = true;
           const maxId = Math.max(2120, ...baseList.map(st => Number(st.nativeId) || 0));
           const allIds = Array.from({ length: maxId }, (_, index) => String(index + 1));
+          expectedQueries += allIds.length;
           const active: CatalogueStation[] = [];
           const concurrency = 28;
           for (let index = 0; index < allIds.length; index += concurrency) {
@@ -638,6 +658,7 @@ export const holfuyProvider: StationNetworkProvider = {
                     subject: `Holfuy station page ${probeId}`,
                     timeoutMs: 6_000,
                   });
+                  completedQueries += 1;
                   const parsed = parseHolfuyWeatherPageHtml(html, probeId, byId.get(probeId));
                   return parsed && parsed.isActive ? parsed.station : null;
                 } catch {
@@ -656,6 +677,17 @@ export const holfuyProvider: StationNetworkProvider = {
       } catch {
         // Fallback to seeds + winds.mobi unwrapping
       }
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'enumerated',
+        expectedQueries,
+        completedQueries,
+      });
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
     }
     const merged = mergeCatalogueStations(batches);
     if (discoveredGlobal && !options.bounds) {

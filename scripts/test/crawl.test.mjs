@@ -589,3 +589,33 @@ test('crawlCatalogue and publication gates flag >50 km station relocations', asy
   assert.equal(report.relocatedStations[0].uid, 'windnerd:C4629');
   assert.ok(report.warnings.some(w => w.includes('relocated > 50 km')));
 });
+
+test('crawl manifest records discoveryMode, expectedQueries, completedQueries, and per-region ledger across resume', async t => {
+  const options = setup(t, async discoverOpts => {
+    discoverOpts.onDiscoveryLedger?.({
+      discoveryMode: 'enumerated',
+      expectedQueries: 66,
+      completedQueries: 66,
+      byRegion: {
+        US: { discoveryMode: 'enumerated', expectedQueries: 35, completedQueries: 35 },
+        CA: { discoveryMode: 'enumerated', expectedQueries: 20, completedQueries: 20 },
+        MX: { discoveryMode: 'enumerated', expectedQueries: 4, completedQueries: 4 },
+        AM: { discoveryMode: 'enumerated', expectedQueries: 1, completedQueries: 1 },
+        NZ: { discoveryMode: 'enumerated', expectedQueries: 6, completedQueries: 6 },
+      },
+    });
+    return [station('us-1', 'US')];
+  });
+  const first = await crawlCatalogue(options);
+  assert.equal(first.vendorRuns.windnerd.discoveryMode, 'enumerated');
+  assert.equal(first.vendorRuns.windnerd.expectedQueries, 66);
+  assert.equal(first.vendorRuns.windnerd.completedQueries, 66);
+  assert.equal(first.vendorRuns.windnerd.regions.NZ.completedQueries, 6);
+
+  const resumed = await crawlCatalogue({ ...options, resume: true });
+  assert.equal(resumed.vendorRuns.windnerd.status, 'resumed');
+  assert.equal(resumed.vendorRuns.windnerd.discoveryMode, 'enumerated');
+  assert.equal(resumed.vendorRuns.windnerd.expectedQueries, 66);
+  assert.equal(resumed.vendorRuns.windnerd.completedQueries, 66);
+  assert.equal(resumed.vendorRuns.windnerd.regions.NZ.expectedQueries, 6);
+});

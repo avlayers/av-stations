@@ -44,6 +44,10 @@ import {
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
+  REGIONS,
+  coverageForRegions,
+  coversPoint,
+  distanceKm,
   inferRegionCode,
   validPosition,
   type Coverage,
@@ -997,15 +1001,57 @@ export const loadAmbientStation = defineStationAdapter<
   },
 });
 
+const CWOP_NEAR_COUNT = '30';
+const UNDERSERVED_LAUNCH_PROBE_REGIONS: readonly RegionCode[] = ['CA', 'MX', 'AM'];
+
+function appendLaunchProbePoints(
+  basePoints: readonly Position[],
+  launches: readonly Position[] | undefined,
+  regions: readonly RegionCode[],
+  minSpacingKm = 35,
+): Position[] {
+  const points: Position[] = [...basePoints];
+  if (!launches || launches.length === 0) return points;
+  const probeRegions = UNDERSERVED_LAUNCH_PROBE_REGIONS.filter(code => regions.includes(code));
+  if (probeRegions.length === 0) return points;
+  const probeCoverage = coverageForRegions(probeRegions);
+
+  for (const launch of launches) {
+    if (!validPosition(launch) || !coversPoint(probeCoverage, launch)) continue;
+    const tooClose = points.some(existing => distanceKm(existing, launch) < minSpacingKm);
+    if (tooClose) continue;
+    points.push({
+      latitude: Math.round(launch.latitude * 1e4) / 1e4,
+      longitude: Math.round(launch.longitude * 1e4) / 1e4,
+    });
+  }
+  return points;
+}
+
 const CWOP_HUBS: readonly Position[] = [
   { latitude: 48.61, longitude: -122.43 },
   { latitude: 47.5, longitude: -122.01 },
   { latitude: 47.8, longitude: -120.04 },
   { latitude: 45.7, longitude: -121.88 },
   { latitude: 42.23, longitude: -123.0 },
+  // Canada (BC, AB, ON, QC)
   { latitude: 49.2, longitude: -121.9 },
   { latitude: 50.3, longitude: -122.74 },
   { latitude: 51.27, longitude: -116.9 },
+  { latitude: 50.06, longitude: -119.39 }, // Kelowna / Okanagan BC
+  { latitude: 51.05, longitude: -114.07 }, // Calgary / Foothills AB
+  { latitude: 45.5, longitude: -73.57 }, // Montreal / Mont Yamaska QC
+  { latitude: 45.42, longitude: -75.7 }, // Ottawa / Gatineau ON/QC
+  // Mexico
+  { latitude: 19.16, longitude: -100.12 }, // Valle de Bravo MX
+  { latitude: 19.43, longitude: -99.13 }, // Mexico City / Iztaccihuatl MX
+  { latitude: 20.66, longitude: -103.35 }, // Guadalajara / Tapalpa MX
+  { latitude: 25.69, longitude: -100.32 }, // Monterrey / Sierra Madre MX
+  { latitude: 17.07, longitude: -96.72 }, // Oaxaca MX
+  // Armenia
+  { latitude: 40.27, longitude: 44.7 }, // Mount Hatis / Kotayk AM
+  { latitude: 40.55, longitude: 44.95 }, // Lake Sevan AM
+  { latitude: 40.75, longitude: 44.87 }, // Dilijan / Tavush AM
   { latitude: 43.8, longitude: -113.38 },
   { latitude: 43.59, longitude: -110.83 },
   { latitude: 40.45, longitude: -111.9 },
@@ -1094,20 +1140,30 @@ const cwopCoverage: Coverage = { kind: 'global' };
 export const cwopProvider: StationNetworkProvider = {
   vendor: 'cwop',
   coverage: cwopCoverage,
+  discoveryMode: 'launch-probed',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'cwop');
     const batches: CatalogueStation[][] = [seeds];
+    const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
 
     if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
       const nowMs = environment.now().getTime();
+      const regionCoverage = coverageForRegions(regions);
+      const scopedHubs = CWOP_HUBS.filter(hub => coversPoint(regionCoverage, hub));
+      const probeHubs = appendLaunchProbePoints(
+        scopedHubs.length > 0 ? scopedHubs : CWOP_HUBS,
+        options.launches,
+        regions,
+      );
+      let completedQueries = 0;
       try {
         // Probe first hub via environment.fetch so offline unit tests fail closed without external calls
-        const firstHub = CWOP_HUBS[0]!;
+        const firstHub = probeHubs[0]!;
         const firstUrl = new URL(FINDU_NEAR_WX_URL);
         firstUrl.searchParams.set('lat', String(firstHub.latitude));
         firstUrl.searchParams.set('lon', String(firstHub.longitude));
-        firstUrl.searchParams.set('cnt', '12');
+        firstUrl.searchParams.set('cnt', CWOP_NEAR_COUNT);
         const firstHtml = await fetchUpstreamText(environment, {
           url: firstUrl,
           accept: 'text/html,text/plain',
@@ -1115,9 +1171,10 @@ export const cwopProvider: StationNetworkProvider = {
           cacheTtlSeconds: 1_800,
           subject: `CWOP near (${firstHub.latitude}, ${firstHub.longitude})`,
         });
+        completedQueries += 1;
 
         const callsigns = new Set<string>(parseFinduNearCalls(firstHtml));
-        const remainingHubs = CWOP_HUBS.slice(1);
+        const remainingHubs = probeHubs.slice(1);
         const concurrency = 6;
         for (let i = 0; i < remainingHubs.length; i += concurrency) {
           const slice = remainingHubs.slice(i, i + concurrency);
@@ -1127,7 +1184,7 @@ export const cwopProvider: StationNetworkProvider = {
                 const url = new URL(FINDU_NEAR_WX_URL);
                 url.searchParams.set('lat', String(hub.latitude));
                 url.searchParams.set('lon', String(hub.longitude));
-                url.searchParams.set('cnt', '12');
+                url.searchParams.set('cnt', CWOP_NEAR_COUNT);
                 const html = await fetchUpstreamText(environment, {
                   url,
                   accept: 'text/html,text/plain',
@@ -1136,6 +1193,7 @@ export const cwopProvider: StationNetworkProvider = {
                   subject: `CWOP near (${hub.latitude}, ${hub.longitude})`,
                   timeoutMs: 5_000,
                 });
+                completedQueries += 1;
                 return parseFinduNearCalls(html);
               } catch {
                 return [];
@@ -1205,11 +1263,22 @@ export const cwopProvider: StationNetworkProvider = {
       } catch {
         // Offline or unmocked environment
       }
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'launch-probed',
+        expectedQueries: probeHubs.length,
+        completedQueries,
+      });
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
     }
 
     return filterCatalogueStations(mergeCatalogueStations(batches), {
       ...options,
-      regions: options.regions ?? INITIAL_SCOPE_REGIONS,
+      regions,
     });
   },
   toStationConfig(station: CatalogueStation): StationConfigInput {
@@ -1472,6 +1541,7 @@ export function parseWuNearLocations(
 export const wundergroundProvider: StationNetworkProvider = {
   vendor: 'wunderground',
   coverage: cwopCoverage,
+  discoveryMode: 'launch-probed',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'wunderground');
     const batches: CatalogueStation[][] = [seeds];
@@ -1500,7 +1570,14 @@ export const wundergroundProvider: StationNetworkProvider = {
           probeList.push({ pos, maxKm: Infinity, coverageBypass: false });
         }
       }
+      const existingPoints = probeList.map(item => item.pos);
+      const expandedPoints = appendLaunchProbePoints(existingPoints, options.launches, regions);
+      for (const pos of expandedPoints.slice(existingPoints.length)) {
+        const inAm = coversPoint(REGIONS.AM.coverage, pos);
+        probeList.push({ pos, maxKm: Infinity, coverageBypass: inAm });
+      }
 
+      let completedQueries = 0;
       const concurrency = 6;
       for (let i = 0; i < probeList.length; i += concurrency) {
         const slice = probeList.slice(i, i + concurrency);
@@ -1519,6 +1596,7 @@ export const wundergroundProvider: StationNetworkProvider = {
                 subject: `WU PWS near (${pos.latitude}, ${pos.longitude})`,
                 timeoutMs: 6_000,
               });
+              completedQueries += 1;
               return parseWuNearLocations(text, maxKm, coverageBypass);
             } catch {
               return [];
@@ -1529,6 +1607,11 @@ export const wundergroundProvider: StationNetworkProvider = {
           for (const st of batch) candidatesByUid.set(st.uid, st);
         }
       }
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'launch-probed',
+        expectedQueries: probeList.length,
+        completedQueries,
+      });
 
       const candidates = [...candidatesByUid.values()];
       const active: CatalogueStation[] = [];

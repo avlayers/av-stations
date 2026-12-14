@@ -31,6 +31,7 @@ import {
   coverageForRegions,
   coversPoint,
   inferRegionCode,
+  isRegionCode,
   validPosition,
   type Coverage,
 } from '@stations/geography';
@@ -59,6 +60,7 @@ export function filterCatalogueStations(
     if (options.bounds && !containsPoint(options.bounds, station)) return false;
     if (station.country !== null) {
       return (
+        isRegionCode(station.country) &&
         regionSet.has(station.country) &&
         coversPoint(REGIONS[station.country].coverage, station)
       );
@@ -437,8 +439,14 @@ export function createSeededProvider(
   return {
     vendor,
     coverage,
+    discoveryMode: 'seeded-only',
     async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
       const seeds = (options.seeds ?? []).filter(station => station.vendor === vendor);
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
       return filterCatalogueStations(seeds, options);
     },
     toStationConfig: toConfig,

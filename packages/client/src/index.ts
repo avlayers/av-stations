@@ -43,9 +43,9 @@ import {
 import {
   createSpatialIndex,
   type Bounds,
+  type CountryCode,
   type NearbyMatch,
   type Position,
-  type RegionCode,
 } from '@stations/geography';
 
 export {
@@ -77,7 +77,7 @@ export type {
 };
 
 export interface CatalogueQueryFilter {
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -122,7 +122,9 @@ function applyCatalogueFilter(
 ): CatalogueStation[] {
   if (!hasActiveFilter(filter)) return [...stations];
   const activeFilter = filter!;
-  const countrySet = activeFilter.countries?.length ? new Set(activeFilter.countries) : null;
+  const countrySet = activeFilter.countries?.length
+    ? new Set(activeFilter.countries.map(code => code.trim().toUpperCase()))
+    : null;
   const vendorSet = activeFilter.vendors?.length ? new Set(activeFilter.vendors) : null;
   const categorySet = activeFilter.categories?.length ? new Set(activeFilter.categories) : null;
   const placeSet = activeFilter.places?.length ? new Set(activeFilter.places) : null;
@@ -223,7 +225,7 @@ export interface SpatialQueryParams {
     readonly position: Position;
     readonly radiusKm: number;
   };
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -461,7 +463,7 @@ export interface ViewportStationSnapshot {
 export interface ViewportStationStoreOptions {
   readonly client: StationsClient;
   readonly initialBounds?: Bounds;
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];

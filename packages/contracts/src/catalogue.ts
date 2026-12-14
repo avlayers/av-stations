@@ -12,7 +12,7 @@ import {
   validPosition,
   type Position,
 } from '@stations/geography';
-import { REGION_CODES, type RegionCode } from '@stations/geography/regions';
+import { COUNTRY_CODE_RE, REGION_CODES, type CountryCode, type RegionCode } from '@stations/geography/regions';
 import { MAX_ELEVATION_M, MIN_ELEVATION_M, plausibleElevationM } from './elevation.ts';
 import type { Landform } from './terrain.ts';
 import { LANDFORMS } from './terrain.ts';
@@ -107,7 +107,7 @@ export interface CatalogueStation {
   readonly latitude: number;
   readonly longitude: number;
   readonly elevationM: number | null;
-  readonly country: RegionCode | null;
+  readonly country: CountryCode | null;
   readonly region: string | null;
   readonly timeZone: string | null;
   readonly pageUrl: string | null;
@@ -284,7 +284,7 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
     latitude: z.number().finite().min(-90).max(90),
     longitude: z.number().finite().min(-180).max(180),
     elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).nullable(),
-    country: z.enum(REGION_CODES).nullable(),
+    country: z.string().regex(COUNTRY_CODE_RE).nullable(),
     region: z.string().min(1).nullable(),
     timeZone: z.string().min(1).nullable(),
     pageUrl: z.string().min(1).nullable(),

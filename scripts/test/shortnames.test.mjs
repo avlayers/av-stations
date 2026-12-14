@@ -6,6 +6,8 @@ import {
   extractCompassHint,
   fitLabel,
   generateRegionChunk,
+  generateShortNameOverrides,
+  mergeOverrides,
   uniquifyShortNames,
 } from '../generate-shortnames.mjs';
 
@@ -101,4 +103,104 @@ test('region chunks uniquify collisions deterministically', () => {
   assert.equal(unique[0].shortName, 'Baltimore');
   assert.equal(unique[1].shortName, 'Baltimore S');
   assert.ok(unique.every((row) => row.shortName.length <= SHORT_NAME_MAX_LENGTH));
+});
+
+test('deriveShortName handles Canadian/Mexican station names and ECCC suffixes cleanly', () => {
+  assert.equal(deriveShortName('FORT CHIPEWYAN RCS'), 'Ft Chipewya');
+  assert.equal(deriveShortName('BRANDON RCS'), 'Brandon');
+  assert.equal(deriveShortName('GIMLI CLIMATE'), 'Gimli');
+  assert.equal(deriveShortName('LA POCATIERE'), 'La Pocatier');
+  assert.equal(deriveShortName('Aeropuerto Internacional de Monterrey'), 'Monterrey');
+  assert.ok(deriveShortName('El Peñón Launch').length <= SHORT_NAME_MAX_LENGTH);
+});
+
+test('generateShortNameOverrides covers CA, MX, and countryless corridor stations without clobbering curated overrides', async () => {
+  const stations = [
+    {
+      uid: 'climatenet:56',
+      vendor: 'climatenet',
+      nativeId: '56',
+      name: 'Tsaghkunk Armenia Long Name',
+      country: 'AM',
+      region: 'Gegharkunik',
+      latitude: 40.55,
+      longitude: 44.95,
+    },
+    {
+      uid: 'eccc:CWST',
+      vendor: 'eccc',
+      nativeId: 'CWST',
+      name: 'LA POCATIERE',
+      country: 'CA',
+      region: 'Quebec',
+      latitude: 47.35,
+      longitude: -70.03,
+    },
+    {
+      uid: 'awc:MMMX',
+      vendor: 'awc',
+      nativeId: 'MMMX',
+      name: 'Mexico City Intl Airport',
+      country: 'MX',
+      region: 'CDMX',
+      latitude: 19.43,
+      longitude: -99.07,
+    },
+    {
+      uid: 'cwop:CW9999',
+      vendor: 'cwop',
+      nativeId: 'CW9999',
+      name: 'Valle Launch Ridge',
+      country: null,
+      region: null,
+      latitude: 19.16,
+      longitude: -100.12,
+      launchContext: {
+        nearestLaunchSlug: 'mx-valle',
+        nearestLaunchName: 'El Penon',
+        distanceKm: 2.1,
+        bearingDeg: 90,
+      },
+    },
+    {
+      uid: 'eccc:CURATED',
+      vendor: 'eccc',
+      nativeId: 'CURATED',
+      name: 'Very Long Curated Canadian Name',
+      country: 'CA',
+      region: 'BC',
+      latitude: 49.2,
+      longitude: -121.9,
+    },
+  ];
+
+  const existing = {
+    schemaVersion: 1,
+    stations: {
+      'climatenet:56': { shortName: 'Tsaghkunk', elevationM: 1863 },
+      'eccc:CURATED': { shortName: 'HandPicked', place: 'mountain' },
+    },
+  };
+
+  const { generated, preservedCount, merged } = await generateShortNameOverrides(
+    stations,
+    existing,
+    { regions: ['CA', 'MX'] },
+  );
+
+  assert.equal(preservedCount, 1);
+  assert.equal(merged.stations['climatenet:56'].shortName, 'Tsaghkunk');
+  assert.equal(merged.stations['climatenet:56'].elevationM, 1863);
+  assert.equal(merged.stations['eccc:CURATED'].shortName, 'HandPicked');
+  assert.equal(merged.stations['eccc:CURATED'].place, 'mountain');
+  assert.ok(merged.stations['eccc:CWST'].shortName.length <= SHORT_NAME_MAX_LENGTH);
+  assert.ok(merged.stations['awc:MMMX'].shortName.length <= SHORT_NAME_MAX_LENGTH);
+  assert.ok(merged.stations['cwop:CW9999'].shortName.length <= SHORT_NAME_MAX_LENGTH);
+  assert.equal(generated.length, 3);
+
+  // Direct mergeOverrides also protects curated shortNames by default
+  const protectedMerge = mergeOverrides(existing, [
+    { uid: 'eccc:CURATED', shortName: 'Clobbered' },
+  ]);
+  assert.equal(protectedMerge.stations['eccc:CURATED'].shortName, 'HandPicked');
 });
