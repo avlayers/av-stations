@@ -474,4 +474,20 @@ test('contract boundary normalizes longitude=180 to -180 and validates IANA time
   }
   assert.equal(validIanaTimeZone(' America/Los_Angeles '), 'America/Los_Angeles');
   assert.equal(validIanaTimeZone(null), null);
+
+  // Memoized IANA validation remains consistent across repeated calls and large batches.
+  const zones = ['America/Los_Angeles', 'Pacific/Auckland', 'Asia/Yerevan', 'UTC', 'America/New_York'];
+  const batch = Array.from({ length: 2_000 }, (_, i) => ({
+    ...station,
+    uid: `custom:tz-${i}`,
+    nativeId: `tz-${i}`,
+    timeZone: zones[i % zones.length],
+  }));
+  const parsedBatch = parseStationCatalogue({
+    schemaVersion: 1,
+    generatedAt: '2026-10-26T12:00:00Z',
+    regions: [],
+    stations: batch,
+  });
+  assert.equal(parsedBatch?.stations.length, 2_000);
 });

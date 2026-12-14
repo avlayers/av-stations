@@ -564,6 +564,42 @@ test('NDBC logs explicit history fallback diagnostics when realtime2 fails and f
   assert.equal(fallbackEvent.detail.stationId, '41009');
 });
 
+test('NDBC drops unterminated trailing line fragment on HTTP 206 Partial Content responses', async () => {
+  const partialBody = [
+    '#YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE',
+    '#yr  mo dy hr mn degT m/s  m/s     m   sec   sec degT   hPa  degC  degC  degC  nmi  hPa    ft',
+    '2026 10 26 18 00 180  6.0  8.0  1.2   8   5.1 190 1015.2  14.5  16.0  11.0  MM  +0.1    MM',
+    '2026 10 26 17 50 180  5.5  7.5  1.2   8   5.1 190 1015.0  14.2  16.0  11.0  MM  +0.1    MM',
+    // Truncated mid-line right inside ATMP/WTMP/DEWP (>15 columns already present) with no trailing newline:
+    '2026 10 26 17 40 180  5.0  7.0  1.2   8   5.1 190 1014.8  1',
+  ].join('\n');
+
+  const loaded = await loadNdbcStation(
+    { station: station('ndbc', '41009') },
+    {
+      mode: 'full',
+      historyHours: 6,
+      environment: {
+        now: () => new Date('2026-10-26T18:00:00Z'),
+        cache: memoryCache(),
+        logger: () => {},
+        fetch: async () => new Response(partialBody, {
+          status: 206,
+          headers: { 'Content-Type': 'text/plain', 'Content-Range': 'bytes 0-400/650000' },
+        }),
+      },
+    },
+  );
+
+  assert.equal(loaded.status, 'ok');
+  assert.ok(loaded.history);
+  assert.equal(loaded.history.points.length, 2, 'truncated 206 trailing row must be dropped');
+  assert.deepEqual(
+    loaded.history.points.map(p => p.observedAt),
+    ['2026-10-26T17:50:00.000Z', '2026-10-26T18:00:00.000Z'],
+  );
+});
+
 test('upstream discovery parsers null invalid non-IANA timeZones so stations survive contract validation', async () => {
   const { parseCatalogueStation } = await import('@stations/contracts');
   const badTz = 'Not/A_Real_Zone';

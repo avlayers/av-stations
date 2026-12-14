@@ -357,7 +357,7 @@ async function fetchNdbcRealtime2Prefix(
     throw error;
   }
 
-  if (!stoppedEarly) {
+  if (!stoppedEarly && response.status !== 206) {
     const finalLine = remainder + decoder.decode();
     if (finalLine) keptLines.push(finalLine);
   }

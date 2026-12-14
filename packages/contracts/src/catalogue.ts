@@ -261,6 +261,25 @@ export function parseStationUid(uid: string): { vendor: StationVendor; nativeId:
   return { vendor, nativeId };
 }
 
+const IANA_TIMEZONE_CACHE_MAX = 1_024;
+const ianaTimeZoneCache = new Map<string, boolean>();
+
+function isValidIanaTimeZone(value: string): boolean {
+  const cached = ianaTimeZoneCache.get(value);
+  if (cached !== undefined) return cached;
+  const valid = ianaTimeZone.safeParse(value).success;
+  if (ianaTimeZoneCache.size >= IANA_TIMEZONE_CACHE_MAX) {
+    const oldest = ianaTimeZoneCache.keys().next().value;
+    if (oldest !== undefined) ianaTimeZoneCache.delete(oldest);
+  }
+  ianaTimeZoneCache.set(value, valid);
+  return valid;
+}
+
+const cachedIanaTimeZoneSchema = z.string().refine(isValidIanaTimeZone, {
+  message: 'not an IANA time zone',
+});
+
 /** Normalizes antimeridian `+180` to `-180` to match `@azohra/meteo.core` `[-180, 180)`. */
 export function normalizeBoundaryLongitude(longitude: number): number {
   return longitude === 180 ? -180 : longitude;
@@ -271,7 +290,7 @@ export function validIanaTimeZone(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  return ianaTimeZone.safeParse(trimmed).success ? trimmed : null;
+  return isValidIanaTimeZone(trimmed) ? trimmed : null;
 }
 
 const isoTimestampSchema = z.iso.datetime({ offset: true });
@@ -299,7 +318,7 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
     elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).nullable(),
     country: z.enum(REGION_CODES).nullable(),
     region: z.string().min(1).nullable(),
-    timeZone: ianaTimeZone.nullable(),
+    timeZone: cachedIanaTimeZoneSchema.nullable(),
     pageUrl: z.string().min(1).nullable(),
     capabilities: capabilitiesSchema,
     samplingWindowSeconds: z.number().finite().positive().nullable(),
