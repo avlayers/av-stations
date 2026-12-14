@@ -19,6 +19,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -918,7 +919,7 @@ async function discoverAviationWxStations(
         elevationM,
         country: inferRegionCode({ latitude, longitude }, id.startsWith('cy') ? 'CA' : 'US'),
         region: null,
-        timeZone: typeof row.timezone === 'string' && row.timezone.trim() ? row.timezone.trim() : null,
+        timeZone: validIanaTimeZone(row.timezone),
         pageUrl: typeof row.url === 'string' && row.url.startsWith('http') ? row.url : `https://${id}.aviationwx.org/`,
         category: 'freeflight',
         capabilities: {
@@ -946,6 +947,16 @@ const coverage: Coverage = { kind: 'global' };
 export const weatherLinkProvider: StationNetworkProvider = {
   vendor: 'weatherlink',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'weatherlink');
     const batches: CatalogueStation[][] = [seeds];

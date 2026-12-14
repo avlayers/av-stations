@@ -172,6 +172,16 @@ export const loadEcanStation = defineStationAdapter<EcanStationConfig, EcanAdapt
 export const ecanProvider: StationNetworkProvider = {
   vendor: 'ecan',
   coverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: ECAN_CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'ecan');
     const batches: CatalogueStation[][] = [seeds];

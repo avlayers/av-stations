@@ -342,6 +342,164 @@ test('catalogue loader rejection returns 503 JSON with CORS, no-store and nosnif
   assert.equal(await head.text(), '');
 });
 
+test('profile=live filters on launch, landform, and alias ids before projecting lean records', async () => {
+  const launchContext = { nearestLaunchSlug: 'am-hatis-300', nearestLaunchName: 'Hatis', distanceKm: 2.1, bearingDeg: 180 };
+  const stations = [
+    station('17', {
+      uid: 'climatenet:17', vendor: 'climatenet', nativeId: '17', country: 'AM',
+      launchContext, landform: 'ridge', tpiM: 42, aliases: ['windsmobi:alias-17'],
+      locator: { deviceId: '17' },
+    }),
+    station('UDYZ', {
+      uid: 'awc:UDYZ', vendor: 'awc', nativeId: 'UDYZ', country: 'AM',
+      launchContext, landform: 'flat', tpiM: -2, aliases: ['windsmobi:alias-udyz'],
+      locator: { icaoId: 'UDYZ' },
+    }),
+    station('offline-custom', {
+      uid: 'custom:hatis', vendor: 'custom', nativeId: 'hatis', country: 'AM',
+      launchContext, landform: 'ridge', tpiM: 30, aliases: ['windsmobi:alias-custom'],
+      locator: {},
+    }),
+  ];
+  const handler = createStationsApiHandler({ catalogue: catalogue(stations), basePath: '/api/stations' });
+
+  for (const query of [
+    'launch=am-hatis-300',
+    'landform=ridge',
+    'ids=windsmobi:alias-17,windsmobi:alias-udyz,windsmobi:alias-custom',
+  ]) {
+    const full = await (await handler(request(`catalogue?${query}`))).json();
+    const live = await (await handler(request(`catalogue?${query}&profile=live`))).json();
+    const expectedLiveUids = full.stations.filter(s => s.vendor !== 'custom').map(s => s.uid);
+    assert.ok(expectedLiveUids.length > 0, `expected live matches for ${query}`);
+    assert.deepEqual(live.stations.map(s => s.uid), expectedLiveUids);
+    for (const entry of live.stations) {
+      assert.deepEqual(entry.locator, {});
+      assert.equal(entry.launchContext, undefined);
+      assert.equal(entry.landform, undefined);
+      assert.equal(entry.tpiM, undefined);
+      assert.equal(entry.aliases, undefined);
+    }
+  }
+
+  // `limit` with `profile=live` counts live-capable stations rather than dropping after slicing non-live ones.
+  const limited = await (await handler(request('catalogue?landform=ridge&profile=live&limit=1'))).json();
+  assert.deepEqual(limited.stations.map(s => s.uid), ['climatenet:17']);
+});
+
+test('/feed emits X-Feed-Requested, X-Feed-Truncated, and X-Feed-Unknown headers for JSON and GeoJSON', async () => {
+  const stations = [
+    station('a', { latitude: 40.01, longitude: 44.01 }),
+    station('b', { latitude: 40.02, longitude: 44.02 }),
+    station('c', { latitude: 40.03, longitude: 44.03 }),
+    station('d', { latitude: 40.04, longitude: 44.04 }),
+  ];
+  const handler = createStationsApiHandler({
+    catalogue: catalogue(stations),
+    basePath: '/api/stations',
+    maxFeedStations: 2,
+  });
+
+  // 3 known + 2 unknown (with duplicates), capped to 2 -> requested=5, truncated=1, unknown=2.
+  const idsResp = await handler(request('feed?ids=custom:a,custom:b,custom:c,custom:a,custom:missing1,custom:missing2,custom:missing1'));
+  assert.equal(idsResp.status, 200);
+  assert.equal(idsResp.headers.get('X-Feed-Requested'), '5');
+  assert.equal(idsResp.headers.get('X-Feed-Truncated'), '1');
+  assert.equal(idsResp.headers.get('X-Feed-Unknown'), '2');
+  const exposed = idsResp.headers.get('Access-Control-Expose-Headers') ?? '';
+  assert.ok(exposed.includes('X-Feed-Requested'));
+  assert.ok(exposed.includes('X-Feed-Truncated'));
+  assert.ok(exposed.includes('X-Feed-Unknown'));
+  assert.equal((await idsResp.json()).stations.length, 2);
+
+  // Spatial query matching 4 stations with maxFeedStations=2 -> requested=4, truncated=2, unknown=0.
+  const bboxResp = await handler(request('feed?bbox=43.9,39.9,44.2,40.2'));
+  assert.equal(bboxResp.status, 200);
+  assert.equal(bboxResp.headers.get('X-Feed-Requested'), '4');
+  assert.equal(bboxResp.headers.get('X-Feed-Truncated'), '2');
+  assert.equal(bboxResp.headers.get('X-Feed-Unknown'), '0');
+
+  // Explicit limit below maxFeedStations is not truncated.
+  const limitedResp = await handler(request('feed?bbox=43.9,39.9,44.2,40.2&limit=1'));
+  assert.equal(limitedResp.status, 200);
+  assert.equal(limitedResp.headers.get('X-Feed-Requested'), '1');
+  assert.equal(limitedResp.headers.get('X-Feed-Truncated'), '0');
+  assert.equal(limitedResp.headers.get('X-Feed-Unknown'), '0');
+
+  // GeoJSON feed preserves the same feed headers.
+  const geoResp = await handler(request('feed?ids=custom:a,custom:b,custom:c,custom:missing&format=geojson'));
+  assert.equal(geoResp.status, 200);
+  assert.equal(geoResp.headers.get('X-Feed-Requested'), '4');
+  assert.equal(geoResp.headers.get('X-Feed-Truncated'), '1');
+  assert.equal(geoResp.headers.get('X-Feed-Unknown'), '1');
+});
+
+test('/feed handles stations with longitude=180 and non-IANA timeZone without meteo config errors', async () => {
+  const stations = [
+    station('edge', {
+      longitude: 180,
+      timeZone: 'Not/A_Real_Zone',
+    }),
+    station('wn1', {
+      uid: 'windnerd:wn1', vendor: 'windnerd', nativeId: 'wn1',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { stationKey: 'wn1', locationId: 42 },
+    }),
+    station('12345', {
+      uid: 'tempest:12345', vendor: 'tempest', nativeId: '12345',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { stationId: 12345 },
+    }),
+    station('AA:BB:CC:DD:EE:FF', {
+      uid: 'ecowitt:AA:BB:CC:DD:EE:FF', vendor: 'ecowitt', nativeId: 'AA:BB:CC:DD:EE:FF',
+      elevationM: 200, longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { mac: 'AA:BB:CC:DD:EE:FF' },
+    }),
+    station('campbell-bad-tz', {
+      uid: 'campbell:bad-tz', vendor: 'campbell', nativeId: 'bad-tz',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { baseUrl: 'https://logger.example/data', source: 'bad-tz' },
+    }),
+    station('campbell-ok-tz', {
+      uid: 'campbell:ok-tz', vendor: 'campbell', nativeId: 'ok-tz',
+      longitude: 180, timeZone: 'Pacific/Auckland',
+      locator: { baseUrl: 'https://logger.example/data', source: 'ok-tz' },
+    }),
+  ];
+  const handler = createStationsApiHandler({
+    catalogue: catalogue(stations),
+    basePath: '/api/stations',
+    credentials: {
+      tempestToken: 'test-token',
+      ecowittApplicationKey: 'test-app-key',
+      ecowittApiKey: 'test-api-key',
+    },
+    environment: {
+      fetch: async () => new Response('not found', { status: 404 }),
+      cache: memoryCache(),
+      logger: () => {},
+    },
+  });
+  const ids = stations.map(s => s.uid).join(',');
+  const response = await handler(request(`feed?ids=${encodeURIComponent(ids)}`));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.stations.length, stations.length);
+  for (const entry of body.stations) {
+    assert.equal(entry.longitude, -180, `${entry.id} longitude must normalize to -180`);
+    if (entry.id === 'campbell:ok-tz') {
+      assert.equal(entry.timeZone, 'Pacific/Auckland');
+    } else {
+      assert.equal(entry.timeZone, null, `${entry.id} invalid timeZone must null out`);
+    }
+    if (entry.id === 'campbell:bad-tz') {
+      assert.equal(entry.reason, 'not_configured');
+    } else if (entry.id !== 'custom:edge') {
+      assert.equal(entry.reason, 'upstream_error', `${entry.id} must pass meteo config validation`);
+    }
+  }
+});
+
 test('catalogue country filter accepts any valid ISO-2 country code (e.g. CH, US,NZ) and rejects invalid codes', async () => {
   const handler = createStationsApiHandler({
     catalogue: catalogue([

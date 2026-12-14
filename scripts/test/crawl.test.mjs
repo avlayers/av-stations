@@ -590,6 +590,23 @@ test('crawlCatalogue and publication gates flag >50 km station relocations', asy
   assert.ok(report.warnings.some(w => w.includes('relocated > 50 km')));
 });
 
+test('crawlCatalogue sanitizes non-IANA upstream timeZones to null instead of dropping stations or marking partial', async t => {
+  const options = setup(t, async () => [
+    station('bad-tz', 'US', { timeZone: 'US/Fake_Non_IANA', longitude: 180, latitude: 52.0 }),
+    station('good-tz', 'US', { timeZone: 'America/Los_Angeles' }),
+  ]);
+  const manifest = await crawlCatalogue(options);
+  assert.equal(manifest.vendorRuns.windnerd.status, 'ok');
+  assert.equal(manifest.totalStations, 2);
+  const output = json(join(options.output, 'stations.json'));
+  const badTz = output.stations.find(item => item.uid === 'windnerd:bad-tz');
+  const goodTz = output.stations.find(item => item.uid === 'windnerd:good-tz');
+  assert.ok(badTz, 'station with invalid upstream timeZone must not be dropped');
+  assert.equal(badTz.timeZone, null);
+  assert.equal(badTz.longitude, -180);
+  assert.equal(goodTz.timeZone, 'America/Los_Angeles');
+});
+
 test('crawl manifest records discoveryMode, expectedQueries, completedQueries, and per-region ledger across resume', async t => {
   const options = setup(t, async discoverOpts => {
     discoverOpts.onDiscoveryLedger?.({

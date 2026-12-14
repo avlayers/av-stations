@@ -34,6 +34,7 @@ export type {
   DiscoveryMode,
   DiscoveryRegionLedger,
   ProviderCredentials,
+  ProviderStationDefaults,
   StationNetworkProvider,
 } from './types.ts';
 

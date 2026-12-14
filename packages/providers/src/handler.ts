@@ -46,7 +46,11 @@ import {
 } from './cwop.ts';
 import { cacheIdentity, credentialCacheScope } from './freeflight-observations.ts';
 import { createStationCache, type StationCachePolicy, type StationCacheResult, type StationRequestContext } from './station-cache.ts';
-import { toLiveCatalogueDocument } from './live-catalogue.ts';
+import {
+  liveCatalogueVendors,
+  toLiveCatalogueDocument,
+  toLiveCatalogueStation,
+} from './live-catalogue.ts';
 import { toStationConfigs } from './registry.ts';
 import type { ProviderCredentials } from './types.ts';
 
@@ -183,13 +187,12 @@ interface CachedCatalogueIndex {
   readonly index: SpatialIndex<CatalogueStation>;
   readonly byUid: Map<string, CatalogueStation>;
   readonly publicByRef: WeakMap<CatalogueStation, CatalogueStation>;
+  readonly liveByRef: WeakMap<CatalogueStation, CatalogueStation>;
   readonly etag: string;
   fullPublicStations?: readonly CatalogueStation[];
   fullCatalogueJsonBytes?: Uint8Array;
   fullCatalogueGeoJsonBytes?: Uint8Array;
   liveCatalogueBytes?: Uint8Array;
-  /** Lean-index cache for the same revision, so a `profile=live` request does not evict the full index. */
-  live?: CachedCatalogueIndex;
   /** Lean projection memoized for the same revision. */
   liveDocument?: StationCatalogueDocument;
 }
@@ -216,6 +219,7 @@ export function createStationsApiHandler(
     : null;
 
   let cachedIndex: CachedCatalogueIndex | null = null;
+  const liveVendors = liveCatalogueVendors();
   const stationCache = createStationCache(options.environment, options.cachePolicy);
   const cacheScope = cacheIdentity(
     JSON.stringify([options.credentials ?? {}, options.cachePolicy ?? {}, synopticWithinMinutes]),
@@ -238,25 +242,6 @@ export function createStationsApiHandler(
     ),
   }, stationCache.cacheTimeoutMs);
 
-  /**
-   * Resolves the index for the request's catalogue revision. `profile=live`
-   * shares the revision's `cachedIndex` and memoizes its lean projection and
-   * index on that base, so a live request neither evicts the full catalogue's
-   * index nor rebuilds the lean one on every call.
-   */
-  function getRequestCatalogue(
-    doc: StationCatalogueDocument,
-    liveOnly: boolean,
-  ): { indexed: CachedCatalogueIndex; liveDocument: StationCatalogueDocument | null } {
-    const base = getIndexedCatalogue(doc);
-    if (!liveOnly) return { indexed: base, liveDocument: null };
-    const liveDocument = base.liveDocument ?? toLiveCatalogueDocument(doc);
-    base.liveDocument = liveDocument;
-    base.live ??= buildIndexedCatalogue(liveDocument);
-    base.live.liveDocument = liveDocument;
-    return { indexed: base.live, liveDocument };
-  }
-
   /** Builds a spatial index and UID map without touching the request cache slot. */
   function buildIndexedCatalogue(doc: StationCatalogueDocument): CachedCatalogueIndex {
     const index = createSpatialIndex(doc.stations, 1);
@@ -273,6 +258,7 @@ export function createStationsApiHandler(
       index,
       byUid,
       publicByRef: new WeakMap(),
+      liveByRef: new WeakMap(),
       etag: `W/"${doc.generatedAt}-${doc.stations.length}"`,
     };
   }
@@ -299,6 +285,18 @@ export function createStationsApiHandler(
       indexed.publicByRef.set(station, pub);
     }
     return pub;
+  }
+
+  function toCachedLiveStation(
+    indexed: CachedCatalogueIndex,
+    station: CatalogueStation,
+  ): CatalogueStation {
+    let live = indexed.liveByRef.get(station);
+    if (!live) {
+      live = toLiveCatalogueStation(station);
+      indexed.liveByRef.set(station, live);
+    }
+    return live;
   }
 
   return async (request: Request, context: StationRequestContext = {}): Promise<Response> => {
@@ -368,10 +366,10 @@ export function createStationsApiHandler(
       );
     }
     const liveOnly = isCatalogueRoute && profileParam === LIVE_CATALOGUE_PROFILE;
-    // A filtered (or GeoJSON) `profile=live` query still answers over the live
-    // station set, memoized on the catalogue revision so it neither evicts the
-    // full index nor rebuilds the lean projection per request.
-    const { indexed, liveDocument } = getRequestCatalogue(catalogueDoc, liveOnly);
+    // Always index and filter against the full catalogue so `profile=live`
+    // queries can filter on `launch`, `landform`, and alias `ids` before
+    // projecting matched records to the lean live shape.
+    const indexed = getIndexedCatalogue(catalogueDoc);
     const { index, byUid } = indexed;
 
     // Filtering params travel separately so the lean profile can share the
@@ -395,10 +393,11 @@ export function createStationsApiHandler(
     // (local explorer, self-hosted Worker). Only the unfiltered, JSON variant
     // returns the memoized whole-document bytes; filtered or GeoJSON requests
     // fall through to `selectStations()` against the live station set.
-    if (isCatalogueRoute && profileParam === LIVE_CATALOGUE_PROFILE && !hasSelectionFilter &&
+    if (isCatalogueRoute && liveOnly && !hasSelectionFilter &&
         (url.searchParams.get('format') ?? 'json') === 'json') {
+      const liveDocument = indexed.liveDocument ?? (indexed.liveDocument = toLiveCatalogueDocument(catalogueDoc));
       if (!indexed.liveCatalogueBytes) {
-        indexed.liveCatalogueBytes = utf8Encoder.encode(JSON.stringify(liveDocument!));
+        indexed.liveCatalogueBytes = utf8Encoder.encode(JSON.stringify(liveDocument));
       }
       return rawBytesResponse(indexed.liveCatalogueBytes, 200, corsOrigin, isHead, {
         'Cache-Control': 'public, max-age=300',
@@ -460,7 +459,9 @@ export function createStationsApiHandler(
       );
     }
 
-    const selectStations = (defaultLimit?: number): readonly CatalogueStation[] | { error: string } => {
+    const selectStations = (
+      defaultLimit?: number,
+    ): { readonly stations: readonly CatalogueStation[]; readonly unknownCount: number } | { error: string } => {
       const idsParam = url.searchParams.get('ids');
       const stationParam = url.searchParams.get('station');
       const bboxParam = url.searchParams.get('bbox');
@@ -511,22 +512,35 @@ export function createStationsApiHandler(
       }
 
       let candidates: readonly CatalogueStation[];
+      let unknownCount = 0;
       if (stationParam) {
-        const hit = byUid.get(stationParam.trim());
-        candidates = hit ? [hit] : [];
+        const trimmed = stationParam.trim();
+        const hit = byUid.get(trimmed);
+        if (hit) {
+          candidates = [hit];
+        } else {
+          candidates = [];
+          if (trimmed.length > 0) unknownCount = 1;
+        }
       } else if (idsParam !== null) {
         const seen = new Set<string>();
+        const unknownIds = new Set<string>();
         const list: CatalogueStation[] = [];
         for (const rawId of idsParam.split(',')) {
           const trimmed = rawId.trim();
           if (!trimmed) continue;
           const hit = byUid.get(trimmed);
-          if (hit && !seen.has(hit.uid)) {
-            seen.add(hit.uid);
-            list.push(hit);
+          if (hit) {
+            if (!seen.has(hit.uid)) {
+              seen.add(hit.uid);
+              list.push(hit);
+            }
+          } else {
+            unknownIds.add(trimmed);
           }
         }
         candidates = list;
+        unknownCount = unknownIds.size;
       } else if (bboxParam !== null) {
         const bounds = parseBoundsParam(bboxParam);
         if (!bounds) return { error: 'invalid bbox: expected west,south,east,north' };
@@ -573,7 +587,14 @@ export function createStationsApiHandler(
         );
       }
 
-      return limit !== undefined ? candidates.slice(0, limit) : candidates;
+      if (liveOnly) {
+        candidates = candidates.filter(s => liveVendors.has(s.vendor));
+      }
+
+      return {
+        stations: limit !== undefined ? candidates.slice(0, limit) : candidates,
+        unknownCount,
+      };
     };
 
     if (isCatalogueRoute) {
@@ -581,17 +602,16 @@ export function createStationsApiHandler(
       if ('error' in selected) {
         return jsonResponse({ error: selected.error }, 400, corsOrigin, isHead);
       }
-      const publicStations = selected.map(s => toCachedPublicStation(indexed, s));
+      const projectedStations = liveOnly
+        ? selected.stations.map(s => toCachedLiveStation(indexed, s))
+        : selected.stations.map(s => toCachedPublicStation(indexed, s));
       const format = url.searchParams.get('format') ?? 'json';
-      // The lean profile has no `regions` of its own; inherit the catalogue's.
-      const document = liveOnly
-        ? { ...liveDocument!, stations: publicStations }
-        : {
-            schemaVersion: catalogueDoc.schemaVersion,
-            generatedAt: catalogueDoc.generatedAt,
-            regions: catalogueDoc.regions,
-            stations: publicStations,
-          };
+      const document = {
+        schemaVersion: catalogueDoc.schemaVersion,
+        generatedAt: catalogueDoc.generatedAt,
+        regions: catalogueDoc.regions,
+        stations: projectedStations,
+      };
       if (format === 'geojson') {
         return jsonResponse(
           catalogueToGeoJson(document.stations, document.generatedAt),
@@ -606,11 +626,20 @@ export function createStationsApiHandler(
       });
     }
 
-    const selected = selectStations(isFeedRoute ? maxFeedStations : 1);
+    const selected = selectStations(isFeedRoute ? undefined : 1);
     if ('error' in selected) {
       return jsonResponse({ error: selected.error }, 400, corsOrigin, isHead);
     }
-    const capped = isFeedRoute ? selected.slice(0, maxFeedStations) : selected.slice(0, 1);
+    const capped = isFeedRoute
+      ? selected.stations.slice(0, maxFeedStations)
+      : selected.stations.slice(0, 1);
+    const feedUnknown = selected.unknownCount;
+    const feedTruncated = isFeedRoute
+      ? Math.max(0, selected.stations.length - capped.length)
+      : 0;
+    const feedRequested = isFeedRoute
+      ? selected.stations.length + feedUnknown
+      : capped.length;
     const includeHistory = isFeedRoute ? parseFeedHistory(url.searchParams.get('history')) : true;
     if (includeHistory === 'invalid') {
       return jsonResponse({ error: 'invalid history: expected 0 or 1' }, 400, corsOrigin, isHead);
@@ -730,10 +759,20 @@ export function createStationsApiHandler(
       const clock = options.environment?.now?.().getTime() ?? Date.now();
       const ttl = complete ? Math.max(0, Math.floor((freshUntil - clock) / 1000)) : 0;
       response.headers.set('X-Station-Cache', state);
-      if (isFeedRoute) response.headers.set('X-Feed-Cache', state);
+      if (isFeedRoute) {
+        response.headers.set('X-Feed-Cache', state);
+        response.headers.set('X-Feed-Requested', String(feedRequested));
+        response.headers.set('X-Feed-Truncated', String(feedTruncated));
+        response.headers.set('X-Feed-Unknown', String(feedUnknown));
+      }
       response.headers.set('X-Station-Cache-Ttl', String(ttl));
       response.headers.set('X-Station-Catalogue-Revision', catalogueDoc.generatedAt);
-      response.headers.set('Access-Control-Expose-Headers', 'Age, ETag, X-Station-Cache');
+      response.headers.set(
+        'Access-Control-Expose-Headers',
+        isFeedRoute
+          ? 'Age, ETag, X-Station-Cache, X-Feed-Cache, X-Feed-Requested, X-Feed-Truncated, X-Feed-Unknown'
+          : 'Age, ETag, X-Station-Cache',
+      );
     }
     if (!geojsonFeed || !response.ok) return response;
     if (isHead) {

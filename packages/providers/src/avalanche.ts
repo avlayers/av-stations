@@ -33,6 +33,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -122,10 +123,7 @@ export function parseAvalancheCanadaStations(text: string): CatalogueStation[] {
       elevationM,
       country,
       region: null,
-      timeZone:
-        typeof row.timezone === 'string' && row.timezone.trim()
-          ? row.timezone.trim()
-          : null,
+      timeZone: validIanaTimeZone(row.timezone),
       pageUrl: 'https://www.avalanche.ca/weather/stations',
       category: 'mountain',
       capabilities: {
@@ -327,7 +325,7 @@ export function parseSnowObsCurrentGeoJson(
       elevationM,
       country,
       region,
-      timeZone: typeof props.timezone === 'string' && props.timezone.trim() ? props.timezone.trim() : null,
+      timeZone: validIanaTimeZone(props.timezone),
       pageUrl: 'https://avalanche.org/',
       category: 'mountain',
       capabilities: {

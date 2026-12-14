@@ -14,7 +14,9 @@ import {
   enrichStationsWithLaunches,
   formatStationUid,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
   parseCatalogueStation,
+  validIanaTimeZone,
   type CatalogueStation,
   type LaunchSite,
   type StationCatalogueDocument,
@@ -149,9 +151,9 @@ export function toStationConfig(
       id: station.uid,
       name: station.name,
       latitude: station.latitude,
-      longitude: station.longitude,
+      longitude: normalizeBoundaryLongitude(station.longitude),
       elevationM: station.elevationM,
-      timeZone: station.timeZone,
+      timeZone: validIanaTimeZone(station.timeZone),
       pageUrl: station.pageUrl,
       async load() {
         return unavailableStation(meta, 'not_configured');
@@ -166,6 +168,25 @@ export function toStationConfigs(
   credentials?: ProviderCredentials,
 ): StationConfigInput[] {
   return stations.map(station => toStationConfig(station, credentials));
+}
+
+function targetProviderDefaults(
+  station: CatalogueStation,
+  targetVendor: StationVendor,
+): Pick<CatalogueStation, 'capabilities' | 'samplingWindowSeconds' | 'recommendedPollSeconds'> {
+  const defaults = providerForVendor(targetVendor)?.defaults;
+  if (defaults) {
+    return {
+      capabilities: { ...defaults.capabilities },
+      samplingWindowSeconds: defaults.samplingWindowSeconds,
+      recommendedPollSeconds: defaults.recommendedPollSeconds,
+    };
+  }
+  return {
+    capabilities: { ...station.capabilities, history: false },
+    samplingWindowSeconds: station.samplingWindowSeconds,
+    recommendedPollSeconds: station.recommendedPollSeconds,
+  };
 }
 
 export function unwrapAggregatorStation(station: CatalogueStation): CatalogueStation {
@@ -186,6 +207,7 @@ export function unwrapAggregatorStation(station: CatalogueStation): CatalogueSta
       uid,
       vendor: mapped.vendor,
       nativeId: normalizedId,
+      ...targetProviderDefaults(station, mapped.vendor),
       aliases: [...new Set([station.uid, ...(station.aliases ?? [])])].filter(alias => alias !== uid),
       locator: { stationId: normalizedId },
     };
@@ -217,6 +239,7 @@ export function unwrapAggregatorStation(station: CatalogueStation): CatalogueSta
     uid,
     vendor: targetVendor,
     nativeId: normalizedId,
+    ...targetProviderDefaults(station, targetVendor),
     ...(targetVendor === 'awc'
       ? { category: 'synoptic' as const, place: 'airport' as const }
       : {}),
@@ -296,7 +319,12 @@ export async function discoverStations(
   const normalizedBatches = results.map(batch =>
     batch
       .map(rawStation => {
-        const validated = parseCatalogueStation(rawStation);
+        const sanitizedTimeZone = validIanaTimeZone(rawStation.timeZone);
+        const candidate =
+          sanitizedTimeZone === rawStation.timeZone
+            ? rawStation
+            : { ...rawStation, timeZone: sanitizedTimeZone };
+        const validated = parseCatalogueStation(candidate);
         if (!validated) {
           environment.logger({ level: 'warn', code: 'config_invalid', message: 'Skipping invalid discovered station' });
           return null;

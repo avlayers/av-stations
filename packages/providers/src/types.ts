@@ -1,3 +1,4 @@
+import type { StationCapabilities } from '@azohra/meteo.station';
 import type { ServerEnvironment, StationConfigInput } from '@azohra/meteo.station/server';
 import type { CatalogueStation, LaunchSite, StationVendor } from '@stations/contracts';
 import type { Bounds, Coverage, RegionCode } from '@stations/geography';
@@ -46,9 +47,16 @@ export interface DiscoverOptions {
   readonly onDiscoveryLedger?: (ledger: DiscoveryLedgerReport) => void;
 }
 
+export interface ProviderStationDefaults {
+  readonly capabilities: StationCapabilities;
+  readonly samplingWindowSeconds: number | null;
+  readonly recommendedPollSeconds: number;
+}
+
 export interface StationNetworkProvider {
   readonly vendor: StationVendor;
   readonly coverage: Coverage;
+  readonly defaults?: ProviderStationDefaults;
   readonly discoveryMode?: DiscoveryMode;
   discover(options?: DiscoverOptions): Promise<CatalogueStation[]>;
   toStationConfig(

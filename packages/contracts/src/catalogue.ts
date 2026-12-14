@@ -4,7 +4,7 @@ import {
   directionArcSchema,
   type StationCapabilities,
 } from '@azohra/meteo.station';
-import type { DirectionArc } from '@azohra/meteo.core';
+import { ianaTimeZone, type DirectionArc } from '@azohra/meteo.core';
 import {
   bearingDeg,
   createSpatialIndex,
@@ -261,6 +261,38 @@ export function parseStationUid(uid: string): { vendor: StationVendor; nativeId:
   return { vendor, nativeId };
 }
 
+const IANA_TIMEZONE_CACHE_MAX = 1_024;
+const ianaTimeZoneCache = new Map<string, boolean>();
+
+function isValidIanaTimeZone(value: string): boolean {
+  const cached = ianaTimeZoneCache.get(value);
+  if (cached !== undefined) return cached;
+  const valid = ianaTimeZone.safeParse(value).success;
+  if (ianaTimeZoneCache.size >= IANA_TIMEZONE_CACHE_MAX) {
+    const oldest = ianaTimeZoneCache.keys().next().value;
+    if (oldest !== undefined) ianaTimeZoneCache.delete(oldest);
+  }
+  ianaTimeZoneCache.set(value, valid);
+  return valid;
+}
+
+const cachedIanaTimeZoneSchema = z.string().refine(isValidIanaTimeZone, {
+  message: 'not an IANA time zone',
+});
+
+/** Normalizes antimeridian `+180` to `-180` to match `@azohra/meteo.core` `[-180, 180)`. */
+export function normalizeBoundaryLongitude(longitude: number): number {
+  return longitude === 180 ? -180 : longitude;
+}
+
+/** Returns a trimmed IANA time zone identifier, or `null` when absent/invalid. */
+export function validIanaTimeZone(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return isValidIanaTimeZone(trimmed) ? trimmed : null;
+}
+
 const isoTimestampSchema = z.iso.datetime({ offset: true });
 
 const locatorValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
@@ -282,11 +314,11 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
     name: z.string().min(1),
     shortName: shortNameSchema.nullish(),
     latitude: z.number().finite().min(-90).max(90),
-    longitude: z.number().finite().min(-180).max(180),
+    longitude: z.number().finite().min(-180).max(180).transform(normalizeBoundaryLongitude),
     elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).nullable(),
     country: z.string().regex(COUNTRY_CODE_RE).nullable(),
     region: z.string().min(1).nullable(),
-    timeZone: z.string().min(1).nullable(),
+    timeZone: cachedIanaTimeZoneSchema.nullable(),
     pageUrl: z.string().min(1).nullable(),
     capabilities: capabilitiesSchema,
     samplingWindowSeconds: z.number().finite().positive().nullable(),
@@ -326,7 +358,7 @@ const stationOverrideSchema: z.ZodType<StationOverride> = z
     elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).optional(),
     region: z.string().min(1).optional(),
     latitude: z.number().finite().min(-90).max(90).optional(),
-    longitude: z.number().finite().min(-180).max(180).optional(),
+    longitude: z.number().finite().min(-180).max(180).transform(normalizeBoundaryLongitude).optional(),
   })
   .refine(
     override => (override.latitude === undefined) === (override.longitude === undefined),

@@ -40,6 +40,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -667,8 +668,7 @@ export function parseSynopticStationEntry(
   const countryHint = typeof raw.COUNTRY === 'string' ? raw.COUNTRY.trim().toUpperCase() : null;
   const country = inferRegionCode({ latitude, longitude }, countryHint);
   const region = typeof raw.STATE === 'string' && raw.STATE.trim() ? raw.STATE.trim() : null;
-  const timeZone =
-    typeof raw.TIMEZONE === 'string' && raw.TIMEZONE.trim() ? raw.TIMEZONE.trim() : null;
+  const timeZone = validIanaTimeZone(raw.TIMEZONE);
   const name =
     typeof raw.NAME === 'string' && raw.NAME.trim() ? raw.NAME.trim() : `Synoptic ${stid}`;
   const mnetId =
@@ -1541,6 +1541,16 @@ export function parseWuNearLocations(
 export const wundergroundProvider: StationNetworkProvider = {
   vendor: 'wunderground',
   coverage: cwopCoverage,
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   discoveryMode: 'launch-probed',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'wunderground');

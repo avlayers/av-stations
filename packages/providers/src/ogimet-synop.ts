@@ -329,6 +329,16 @@ export function createOgimetSynopProvider(
   return {
     vendor: options.vendor,
     coverage,
+    defaults: {
+      capabilities: {
+        gustLull: true,
+        temperature: true,
+        conditions: true,
+        history: true,
+      },
+      samplingWindowSeconds: 600,
+      recommendedPollSeconds: cacheTtlSeconds,
+    },
     async discover(discoverOptions: DiscoverOptions = {}): Promise<CatalogueStation[]> {
       const seeds = (discoverOptions.seeds ?? []).filter(
         station => station.vendor === options.vendor,

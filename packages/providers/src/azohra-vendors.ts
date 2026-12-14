@@ -20,7 +20,9 @@ import { fetchUpstreamStream, fetchUpstreamText } from '@azohra/meteo.station/se
 import {
   formatStationUid,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
@@ -80,8 +82,8 @@ export function stationMetaFromCatalogue(
     sourceLabel,
     pageUrl: station.pageUrl,
     latitude: station.latitude,
-    longitude: station.longitude,
-    timeZone: station.timeZone,
+    longitude: normalizeBoundaryLongitude(station.longitude),
+    timeZone: validIanaTimeZone(station.timeZone),
     elevationM: station.elevationM,
     declaredFavorableDirections: station.declaredFavorableDirections
       ? station.declaredFavorableDirections.map(arc => ({ ...arc }))
@@ -97,9 +99,9 @@ function catalogueConfigIdentity(station: CatalogueStation) {
     id: station.uid,
     name: station.name,
     latitude: station.latitude,
-    longitude: station.longitude,
+    longitude: normalizeBoundaryLongitude(station.longitude),
     elevationM: station.elevationM,
-    timeZone: station.timeZone,
+    timeZone: validIanaTimeZone(station.timeZone),
     pageUrl: station.pageUrl,
   };
 }
@@ -140,14 +142,8 @@ export function windnerdConfigFromCatalogue(station: CatalogueStation): StationC
     return unconfiguredCustomStation(station, 'WindNerd');
   }
   return {
+    ...catalogueConfigIdentity(station),
     vendor: 'windnerd',
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     stationKey,
     locationId,
     hasTemperature: station.capabilities.temperature,
@@ -168,20 +164,15 @@ export function tempestConfigFromCatalogue(
   if (!token || !Number.isInteger(rawStationId) || rawStationId <= 0) {
     return unconfiguredCustomStation(station, 'Tempest');
   }
+  const identity = catalogueConfigIdentity(station);
   const config = {
+    ...identity,
     vendor: 'tempest' as const,
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     stationId: rawStationId,
     token,
   };
   return {
-    ...catalogueConfigIdentity(station),
+    ...identity,
     vendor: 'custom',
     async load({ environment, historyHours, mode }) {
       return loadTempestStation(tempestStationConfigSchema.parse(config), {
@@ -204,22 +195,17 @@ export function ecowittConfigFromCatalogue(
   if (!applicationKey || !apiKey || station.elevationM === null) {
     return unconfiguredCustomStation(station, 'Ecowitt');
   }
+  const identity = catalogueConfigIdentity(station);
   const config = {
+    ...identity,
     vendor: 'ecowitt' as const,
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     applicationKey,
     apiKey,
     mac,
     hasBattery: Boolean(station.capabilities.battery ?? true),
   };
   return {
-    ...catalogueConfigIdentity(station),
+    ...identity,
     vendor: 'custom',
     async load({ environment, historyHours, mode }) {
       return loadEcowittStation(ecowittStationConfigSchema.parse(config), {
@@ -238,7 +224,7 @@ export function campbellConfigFromCatalogue(station: CatalogueStation): StationC
     typeof station.locator.source === 'string'
       ? station.locator.source
       : station.nativeId;
-  const timeZone = station.timeZone;
+  const timeZone = validIanaTimeZone(station.timeZone);
   if (!baseUrl || !timeZone) {
     return unconfiguredCustomStation(station, 'Campbell logger');
   }
@@ -249,14 +235,9 @@ export function campbellConfigFromCatalogue(station: CatalogueStation): StationC
     return unconfiguredCustomStation(station, 'Campbell logger');
   }
   return {
+    ...catalogueConfigIdentity(station),
     vendor: 'campbell',
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
     timeZone,
-    pageUrl: station.pageUrl,
     baseUrl: validatedBaseUrl,
     source,
     ...(typeof station.locator.currentTable === 'string'
@@ -398,7 +379,7 @@ async function probeWindnerdStationInit(
           elevationM,
           country,
           region: null,
-          timeZone: loc.timeZone,
+          timeZone: validIanaTimeZone(loc.timeZone),
           pageUrl: windnerdStationUrl(stationKey),
           category: 'freeflight',
           declaredFavorableDirections: loc.declaredFavorableDirections,

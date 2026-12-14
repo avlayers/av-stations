@@ -85,6 +85,7 @@ export {
   isStationPlace,
   isStationVendor,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
   parseCatalogueStation,
   parseStationCatalogue,
   parseStationCatalogueJson,
@@ -94,6 +95,7 @@ export {
   stationCatalogueSchema,
   stationLaunchContextSchema,
   stationOverridesSchema,
+  validIanaTimeZone,
 } from './catalogue.ts';
 
 export {

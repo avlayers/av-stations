@@ -20,6 +20,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -142,10 +143,7 @@ export function parseWindsMobiEntry(raw: unknown): WindsMobiParsedEntry | null {
   }
 
   const country = inferRegionCode({ latitude, longitude });
-  const tz =
-    typeof raw.tz === 'string' && raw.tz.trim()
-      ? raw.tz.trim()
-      : null;
+  const tz = validIanaTimeZone(raw.tz);
 
   const name =
     (typeof raw.name === 'string' && raw.name.trim()) ||

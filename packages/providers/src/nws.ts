@@ -26,6 +26,7 @@ import {
   formatStationUid,
   mergeCatalogueStations,
   plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -126,10 +127,7 @@ export function parseNwsStationsCollection(text: string, stateHint?: string): Ca
     const country = inferRegionCode({ latitude, longitude }, 'US');
     const elevBlock = parseQuantitativeValue(props.elevation);
     const elevationM = elevBlock ? plausibleElevationM(Math.round(elevBlock.value)) : null;
-    const tz =
-      typeof props.timeZone === 'string' && props.timeZone.trim()
-        ? props.timeZone.trim()
-        : null;
+    const tz = validIanaTimeZone(props.timeZone);
     const name =
       typeof props.name === 'string' && props.name.trim()
         ? props.name.trim()
