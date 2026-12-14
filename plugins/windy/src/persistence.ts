@@ -26,6 +26,7 @@ export interface PersistedReading {
 export interface PersistedWindySnapshot {
   readonly version: 1;
   readonly savedAtWallMs: number;
+  readonly apiBaseUrl?: string;
   readonly catalogue: StationCatalogueDocument;
   readonly readings: readonly PersistedReading[];
 }
@@ -33,6 +34,7 @@ export interface PersistedWindySnapshot {
 export interface WindySnapshotStore {
   load(): Promise<PersistedWindySnapshot | null> | PersistedWindySnapshot | null;
   save(snapshot: PersistedWindySnapshot): Promise<void> | void;
+  close?(): void;
 }
 
 /** Deterministic store for tests and hosts without IndexedDB. */
@@ -50,6 +52,7 @@ export function createMemorySnapshotStore(
 
 interface StoredReadings {
   readonly savedAtWallMs: number;
+  readonly apiBaseUrl?: string;
   readonly readings: readonly PersistedReading[];
 }
 
@@ -73,6 +76,17 @@ export function createIndexedDbSnapshotStore(
   if (typeof indexedDB === 'undefined') return fallback;
 
   let database: Promise<IDBDatabase> | null = null;
+  let dbInstance: IDBDatabase | null = null;
+  let closed = false;
+  let pendingWrites = 0;
+
+  const closeHandle = () => {
+    const current = dbInstance;
+    dbInstance = null;
+    database = null;
+    current?.close();
+  };
+
   const open = (): Promise<IDBDatabase> => {
     database ??= new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(databaseName, 1);
@@ -81,7 +95,25 @@ export function createIndexedDbSnapshotStore(
           request.result.createObjectStore(storeName);
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (closed && pendingWrites === 0) {
+          db.close();
+          reject(new Error('indexedDB store closed'));
+          return;
+        }
+        dbInstance = db;
+        db.onversionchange = () => {
+          if (dbInstance === db) dbInstance = null;
+          database = null;
+          db.close();
+        };
+        db.onclose = () => {
+          if (dbInstance === db) dbInstance = null;
+          database = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
     }).catch(error => {
       database = null;
@@ -110,6 +142,7 @@ export function createIndexedDbSnapshotStore(
           resolve({
             version: 1,
             savedAtWallMs: readings.savedAtWallMs,
+            ...(readings.apiBaseUrl !== undefined ? { apiBaseUrl: readings.apiBaseUrl } : {}),
             catalogue,
             readings: readings.readings,
           });
@@ -147,19 +180,28 @@ export function createIndexedDbSnapshotStore(
       }
     },
     async save(snapshot) {
+      pendingWrites += 1;
       try {
         const writeCatalogue = storedCatalogueAt !== snapshot.catalogue.generatedAt;
         const records: (readonly [IDBValidKey, unknown])[] = [];
         if (writeCatalogue) records.push(['catalogue', snapshot.catalogue]);
         records.push(['readings', {
           savedAtWallMs: snapshot.savedAtWallMs,
+          ...(snapshot.apiBaseUrl !== undefined ? { apiBaseUrl: snapshot.apiBaseUrl } : {}),
           readings: snapshot.readings,
         } satisfies StoredReadings]);
         await writeRecords(records);
         if (writeCatalogue) storedCatalogueAt = snapshot.catalogue.generatedAt;
       } catch {
         await fallback.save(snapshot);
+      } finally {
+        pendingWrites -= 1;
+        if (closed && pendingWrites === 0) closeHandle();
       }
+    },
+    close() {
+      closed = true;
+      if (pendingWrites === 0) closeHandle();
     },
   };
 }

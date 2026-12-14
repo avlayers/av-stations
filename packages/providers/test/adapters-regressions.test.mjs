@@ -152,14 +152,14 @@ test('remote discovery preserves seed country and timezone without inventing eit
   assert.deepEqual(filterCatalogueStations([yerevan], { regions: ['US'] }), []);
 });
 
-test('toStationConfig uses shortName as the feed label without mutating the catalogue station', () => {
+test('toStationConfig preserves full station name without overwriting with shortName', () => {
   const catalogueStation = {
     ...holfuy,
     name: 'Hatis 300 Launch',
     shortName: 'Hatis',
   };
   const config = toStationConfig(catalogueStation);
-  assert.equal(config.name, 'Hatis');
+  assert.equal(config.name, 'Hatis 300 Launch');
   assert.equal(catalogueStation.name, 'Hatis 300 Launch');
   assert.equal(catalogueStation.shortName, 'Hatis');
 });

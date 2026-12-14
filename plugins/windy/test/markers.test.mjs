@@ -222,9 +222,10 @@ test('retains reading on failure, handles zero and removes listeners on removal 
   assert.equal(isDot(am), false);
   assert.equal(isDot(bm), true);
   assert.equal(am.element.children[0].children[1].textContent, '0');
-  assert.equal(am.element.children[0].children[0].style.transform, 'rotate(0deg)');
+  assert.equal(am.element.children[0].children[0].hidden, true);
+  assert.equal(am.element.children[0].children[0].style.transform, '');
   assert.equal(am.element.children[0].children[2].textContent, '!');
-  assert.match(am.element.attributes['aria-label'], /Refresh failed/);
+  assert.match(am.element.attributes['aria-label'], /Calm, Refresh failed/);
   am.element.listeners.get('keydown')({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
   assert.deepEqual(selected, ['a']);
   overlay.update([b], knots, 1000);
@@ -326,7 +327,7 @@ test('delegates every displayed physical speed to the host and preserves unknown
   assert.equal(Marker.instances[0].element.children[0].children[1].textContent, '0');
   assert.equal(Marker.instances[0].element.children[0].children[0].hidden, true);
   assert.equal(Marker.instances[0].element.children[0].children[0].textContent, '"');
-  assert.match(Marker.instances[0].element.attributes['aria-label'], /Bft 0, Not reported/);
+  assert.match(Marker.instances[0].element.attributes['aria-label'], /Bft 0, Calm/);
   overlay.update(entries, knots, 1000);
   assert.equal(Marker.instances[8].element.children[0].style.backgroundColor, 'rgb(15, 0, 0)');
   overlay.clear();
@@ -365,5 +366,43 @@ test('rounds converted badge values and refreshes only changed gradient colors',
   overlay.update([a, b, unavailable], metres, 1000);
   assert.equal(bm.element.children[0].style.backgroundColor, 'custom-2.5');
   assert.equal(bm.element.children[0].children[2].textContent, '!');
+  overlay.clear();
+});
+
+test('unavailable markers omit stale speed text from aria-label even with a retained reading', t => {
+  const map = setup(t);
+  const overlay = createStationMarkers(map, () => {});
+  const a = entry('a');
+  overlay.update([a], knots, 1000);
+  const [am] = Marker.instances;
+  assert.match(am.element.attributes['aria-label'], /4 kt/);
+  a.status = 'unavailable';
+  overlay.update([a], knots, 1000);
+  assert.equal(isDot(am), true);
+  assert.equal(am.element.attributes['aria-label'], '<a>: Unavailable');
+  assert.doesNotMatch(am.element.attributes['aria-label'], /4 kt/);
+  overlay.clear();
+});
+
+test('document.fonts.ready resets cached label widths and reconciles geometry', async t => {
+  const map = setup(t);
+  let resolveFonts;
+  globalThis.document.fonts = { ready: new Promise(resolve => { resolveFonts = resolve; }) };
+  const overlay = createStationMarkers(map, () => {});
+  const a = entry('a', 100, 100);
+  overlay.update([a], knots, 1000);
+  const [am] = Marker.instances;
+  const label = am.element.children[0];
+  const initialMeasurements = label.measurements;
+  const initialProjections = map.projections;
+  label.getBoundingClientRect = () => {
+    label.measurements += 1;
+    return { width: 42, height: 22 };
+  };
+  resolveFonts();
+  await globalThis.document.fonts.ready;
+  await Promise.resolve();
+  assert.equal(label.measurements, initialMeasurements + 1);
+  assert.ok(map.projections > initialProjections);
   overlay.clear();
 });
