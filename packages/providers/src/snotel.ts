@@ -136,12 +136,14 @@ export function parseSnotelDataResponse(text: string, dataTimeZone?: number, exp
     : data[0];
   if (!isRecord(stationObj)) throw new Error('USDA AWDB response does not contain the requested station');
   const dataset = Array.isArray(stationObj.data) ? stationObj.data : data;
-  const latestByElement = new Map<string, { value: number; ms: number; unit: string | null }>();
+  type ElementSample = { readonly value: number; readonly unit: string | null };
+  const byTimestamp = new Map<number, Map<string, ElementSample>>();
   for (const item of dataset) {
     if (!isRecord(item)) continue;
     const elObj = isRecord(item.stationElement) ? item.stationElement : item;
     const code = typeof elObj.elementCode === 'string' ? elObj.elementCode : null;
     if (!code || !Array.isArray(item.values)) continue;
+    const unit = typeof elObj.storedUnitCode === 'string' ? elObj.storedUnitCode.toLowerCase() : null;
     for (const entry of item.values) {
       if (!isRecord(entry) || typeof entry.date !== 'string') continue;
       const value = finiteNumber(entry.value);
@@ -150,13 +152,15 @@ export function parseSnotelDataResponse(text: string, dataTimeZone?: number, exp
         ms = utcObservationTimeMs(entry.date) - dataTimeZone * 3_600_000;
       }
       if (value === null || !Number.isFinite(ms)) continue;
-      const previous = latestByElement.get(code);
-      if (!previous || ms > previous.ms) latestByElement.set(code, {
-        value, ms, unit: typeof elObj.storedUnitCode === 'string' ? elObj.storedUnitCode.toLowerCase() : null,
-      });
+      let row = byTimestamp.get(ms);
+      if (!row) {
+        row = new Map<string, ElementSample>();
+        byTimestamp.set(ms, row);
+      }
+      row.set(code, { value, unit });
     }
   }
-  const speed = (entry: { value: number; unit: string | null } | undefined): number | null => {
+  const speed = (entry: ElementSample | undefined): number | null => {
     if (!entry) return null;
     const { value, unit } = entry;
     const mps = unit === null || unit === 'mph' ? value * MPH_TO_MPS
@@ -165,23 +169,39 @@ export function parseSnotelDataResponse(text: string, dataTimeZone?: number, exp
       : unit === 'knots' || unit === 'kt' ? value * 0.5144444444444445 : NaN;
     return optionalWindMps(mps);
   };
-  const wspd = [latestByElement.get('WSPDV'), latestByElement.get('WSPD')]
-    .filter(entry => entry !== undefined && speed(entry) !== null).sort((a, b) => b!.ms - a!.ms)[0];
-  const windAvgMps = speed(wspd);
-  if (!wspd || windAvgMps === null) throw new Error('SNOTEL station returned no wind speed with a valid timestamp/timezone');
-  const concurrent = (...codes: string[]) => codes.map(code => latestByElement.get(code)).find(entry => entry?.ms === wspd.ms);
-  const gust = concurrent('WSPDX');
-  const dir = concurrent('WDIRV', 'WDIR');
-  const temp = concurrent('TOBS', 'TAVG');
-  const temperatureC = !temp ? null : temp.unit === 'degc' || temp.unit === 'c' ? temp.value
-    : temp.unit === null || temp.unit === 'degf' || temp.unit === 'f' ? fahrenheitToCelsius(temp.value) : null;
+  const tempC = (entry: ElementSample | undefined): number | null => {
+    if (!entry) return null;
+    const c = entry.unit === 'degc' || entry.unit === 'c' ? entry.value
+      : entry.unit === null || entry.unit === 'degf' || entry.unit === 'f' ? fahrenheitToCelsius(entry.value) : null;
+    return validTemperatureC(c);
+  };
+  const timestampsDesc = [...byTimestamp.keys()].sort((a, b) => b - a);
+  let selectedMs: number | null = null;
+  let selectedRow: Map<string, ElementSample> | null = null;
+  let windAvgMps: number | null = null;
+  for (const ms of timestampsDesc) {
+    const row = byTimestamp.get(ms)!;
+    const avg = speed(row.get('WSPDV')) ?? speed(row.get('WSPD'));
+    if (avg !== null) {
+      selectedMs = ms;
+      selectedRow = row;
+      windAvgMps = avg;
+      break;
+    }
+  }
+  if (selectedMs === null || !selectedRow || windAvgMps === null) {
+    throw new Error('SNOTEL station returned no wind speed with a valid timestamp/timezone');
+  }
+  const dir = windDirection(selectedRow.get('WDIRV')?.value ?? null)
+    ?? windDirection(selectedRow.get('WDIR')?.value ?? null);
+  const temperatureC = tempC(selectedRow.get('TOBS')) ?? tempC(selectedRow.get('TAVG'));
   return {
-    observedAt: new Date(wspd.ms).toISOString(),
+    observedAt: new Date(selectedMs).toISOString(),
     windAvgMps,
-    windDirectionDeg: isCalm(windAvgMps) ? null : windDirection(dir?.value ?? null),
-    windGustMps: speed(gust),
+    windDirectionDeg: isCalm(windAvgMps) ? null : dir,
+    windGustMps: speed(selectedRow.get('WSPDX')),
     windLullMps: null,
-    temperatureC: validTemperatureC(temperatureC),
+    temperatureC,
     windChillC: null,
     conditions: null,
   };
@@ -195,7 +215,7 @@ export const loadSnotelStation = defineStationAdapter<
   load: async ({ station }, { environment, options }) => {
     const url = new URL(options.dataUrl ?? AWDB_DATA_URL);
     url.searchParams.set('stationTriplets', station.nativeId);
-    url.searchParams.set('elements', 'WSPDV,WSPDX,WDIRV,TOBS');
+    url.searchParams.set('elements', 'WSPDV,WSPD,WSPDX,WDIRV,WDIR,TOBS,TAVG');
     url.searchParams.set('duration', 'HOURLY');
     url.searchParams.set('beginDate', '-24');
     url.searchParams.set('endDate', '0');

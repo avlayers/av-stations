@@ -131,13 +131,18 @@ export type {
 } from './catalogue.ts';
 
 export {
+  DEFAULT_GEOJSON_STREAM_BATCH_SIZE,
   MAX_FUTURE_SKEW_MS,
+  catalogueStationToGeoJsonFeature,
   catalogueToGeoJson,
+  catalogueToGeoJsonStream,
   feedToGeoJson,
   pilotFreshness,
   pilotFreshnessThresholds,
 } from './geojson.ts';
 export type {
+  CatalogueGeoJsonStreamOptions,
+  CataloguePagination,
   StationFeature,
   StationFeatureCollection,
   StationFeatureProperties,

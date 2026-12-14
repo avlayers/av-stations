@@ -799,3 +799,222 @@ test('fresh + 6-day-stale APRS/CWOP pair fails over and serves the fresh reading
   assert.equal(cur.station.status, 'ok');
   assert.equal(cur.station.reading.observedAt, freshIso);
 });
+
+test('revision-bound cursor pagination traverses full filtered sets deterministically and rejects revision mismatches with 409', async () => {
+  const stations = Array.from({ length: 7 }, (_, idx) =>
+    station(`us-${idx}`, {
+      uid: `awc:K${String(idx).padStart(3, '0')}`,
+      vendor: 'awc',
+      nativeId: `K${String(idx).padStart(3, '0')}`,
+      country: 'US',
+      latitude: 40 + idx * 0.1,
+      longitude: -120,
+    }),
+  );
+  let doc = catalogue(stations);
+  const handler = createStationsApiHandler({ catalogue: () => doc, basePath: '/api/stations' });
+
+  // Unpaginated request preserves full-set response without pagination metadata.
+  const fullResp = await handler(request('catalogue?country=US'));
+  assert.equal(fullResp.status, 200);
+  const fullBody = await fullResp.json();
+  assert.equal(fullBody.stations.length, 7);
+  assert.equal(fullBody.pagination, undefined);
+  assert.equal(fullResp.headers.get('X-Catalogue-Next-Cursor'), null);
+
+  // JSON pagination traversal.
+  const visitedJson = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    const query = cursor ? `catalogue?country=US&limit=3&cursor=${encodeURIComponent(cursor)}` : 'catalogue?country=US&limit=3';
+    const resp = await handler(request(query));
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get('X-Station-Catalogue-Revision'), doc.generatedAt);
+    assert.equal(resp.headers.get('X-Catalogue-Total'), '7');
+    const body = await resp.json();
+    assert.equal(body.pagination.revision, doc.generatedAt);
+    assert.equal(body.pagination.total, 7);
+    assert.equal(body.pagination.limit, 3);
+    assert.equal(body.pagination.offset, pages * 3);
+    visitedJson.push(...body.stations.map(s => s.uid));
+    cursor = body.pagination.nextCursor;
+    assert.equal(resp.headers.get('X-Catalogue-Next-Cursor'), cursor);
+    pages += 1;
+  } while (cursor !== null);
+  assert.equal(pages, 3);
+  assert.deepEqual(visitedJson, stations.map(s => s.uid));
+
+  // GeoJSON pagination traversal.
+  const visitedGeo = [];
+  let geoCursor = null;
+  do {
+    const query = geoCursor
+      ? `catalogue?country=US&format=geojson&limit=2&cursor=${encodeURIComponent(geoCursor)}`
+      : 'catalogue?country=US&format=geojson&limit=2';
+    const resp = await handler(request(query));
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get('Content-Type'), 'application/geo+json; charset=utf-8');
+    const body = await resp.json();
+    assert.equal(body.type, 'FeatureCollection');
+    visitedGeo.push(...body.features.map(f => f.properties.uid));
+    geoCursor = body.pagination.nextCursor;
+  } while (geoCursor !== null);
+  assert.deepEqual(visitedGeo, stations.map(s => s.uid));
+
+  // Malformed cursors fail closed with 400.
+  for (const bad of ['', 'not-valid!!!', 'e30']) {
+    const resp = await handler(request(`catalogue?country=US&limit=2&cursor=${encodeURIComponent(bad)}`));
+    assert.equal(resp.status, 400);
+  }
+
+  // Revision switch mid-traversal returns 409 with reset instructions.
+  const firstPage = await (await handler(request('catalogue?country=US&limit=2'))).json();
+  assert.ok(firstPage.pagination.nextCursor);
+  doc = { ...doc, generatedAt: '2026-10-27T00:00:00Z' };
+  const conflict = await handler(
+    request(`catalogue?country=US&limit=2&cursor=${encodeURIComponent(firstPage.pagination.nextCursor)}`),
+  );
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.headers.get('Cache-Control'), 'no-store');
+  assert.equal(conflict.headers.get('X-Station-Catalogue-Revision'), '2026-10-27T00:00:00Z');
+  const conflictBody = await conflict.json();
+  assert.equal(conflictBody.code, 'CATALOGUE_REVISION_MISMATCH');
+  assert.equal(conflictBody.cursorRevision, '2026-10-26T12:00:00Z');
+  assert.equal(conflictBody.currentRevision, '2026-10-27T00:00:00Z');
+  assert.match(conflictBody.action, /without the cursor/i);
+});
+
+test('maxMemoizedCatalogueStations caps in-memory byte memoization while preserving ETag and HEAD behavior', async () => {
+  for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
+    assert.throws(() =>
+      createStationsApiHandler({ catalogue: catalogue([]), maxMemoizedCatalogueStations: bad }),
+    );
+  }
+
+  const stations = [
+    station('1', { uid: 'awc:K001', vendor: 'awc', nativeId: 'K001', country: 'US', locator: { icaoId: 'K001' } }),
+    station('2', { uid: 'awc:K002', vendor: 'awc', nativeId: 'K002', country: 'US', locator: { icaoId: 'K002' } }),
+  ];
+  const handler = createStationsApiHandler({
+    catalogue: catalogue(stations),
+    basePath: '/api/stations',
+    maxMemoizedCatalogueStations: 0,
+  });
+
+  const geo = await handler(request('catalogue?format=geojson'));
+  assert.equal(geo.status, 200);
+  assert.equal(geo.headers.get('Content-Type'), 'application/geo+json; charset=utf-8');
+  const etag = geo.headers.get('ETag');
+  assert.ok(etag);
+  const geoBody = await geo.json();
+  assert.equal(geoBody.type, 'FeatureCollection');
+  assert.equal(geoBody.features.length, 2);
+
+  const notModified = await handler(
+    new Request('https://stations.test/api/stations/catalogue?format=geojson', {
+      headers: { 'If-None-Match': etag },
+    }),
+  );
+  assert.equal(notModified.status, 304);
+
+  const head = await handler(
+    new Request('https://stations.test/api/stations/catalogue?format=geojson', { method: 'HEAD' }),
+  );
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+
+  const liveJson = await handler(request('catalogue?profile=live'));
+  assert.equal(liveJson.status, 200);
+  assert.equal((await liveJson.json()).stations.length, 2);
+});
+
+test('streaming GeoJSON keeps peak heap delta <15 MiB on a 47,000-station snapshot under concurrent requests', async () => {
+  const { setFlagsFromString } = await import('node:v8');
+  const { runInNewContext } = await import('node:vm');
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc');
+
+  const TOTAL = 47_000;
+  const stations = Array.from({ length: TOTAL }, (_, idx) =>
+    station(`s${idx}`, {
+      uid: `awc:S${idx}`,
+      vendor: 'awc',
+      nativeId: `S${idx}`,
+      name: `Station ${idx}`,
+      country: 'US',
+      region: 'WA',
+      latitude: 45 + (idx % 100) * 0.01,
+      longitude: -122 + (idx % 100) * 0.01,
+      elevationM: 100 + (idx % 500),
+      locator: { icaoId: `S${idx}` },
+    }),
+  );
+  const doc = catalogue(stations);
+  const handler = createStationsApiHandler({
+    catalogue: doc,
+    basePath: '/api/stations',
+    maxMemoizedCatalogueStations: 5_000,
+  });
+
+  // Warm up the spatial index once so baseline excludes index construction.
+  const warmup = await handler(request('catalogue?country=US&limit=1'));
+  assert.equal(warmup.status, 200);
+  await warmup.text();
+
+  let peakLiveHeap = 0;
+  const drainStream = async response => {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'application/geo+json; charset=utf-8');
+    const reader = response.body.getReader();
+    let totalBytes = 0;
+    let chunks = 0;
+    let firstChunk = '';
+    let lastChunk = '';
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      chunks += 1;
+      if (chunks === 1) firstChunk = decoder.decode(value);
+      lastChunk = decoder.decode(value);
+      if (chunks % 25 === 0) {
+        gc();
+        const current = process.memoryUsage().heapUsed;
+        if (current > peakLiveHeap) peakLiveHeap = current;
+      }
+    }
+    return { totalBytes, chunks, firstChunk, lastChunk };
+  };
+
+  gc();
+  const baselineHeap = process.memoryUsage().heapUsed;
+  peakLiveHeap = baselineHeap;
+
+  const results = await Promise.all([
+    handler(request('catalogue?country=US&format=geojson')).then(drainStream),
+    handler(request('catalogue?profile=live&format=geojson')).then(drainStream),
+    handler(request('catalogue?format=geojson')).then(drainStream),
+    handler(request('catalogue?country=US&format=geojson')).then(drainStream),
+  ]);
+
+  gc();
+  const afterHeap = process.memoryUsage().heapUsed;
+  const peakDeltaMiB = (peakLiveHeap - baselineHeap) / (1024 * 1024);
+  const retainedDeltaMiB = (afterHeap - baselineHeap) / (1024 * 1024);
+  for (const res of results) {
+    assert.ok(res.chunks > 10, `expected batched streaming chunks, got ${res.chunks}`);
+    assert.ok(res.totalBytes > 10_000_000, `expected full 47k GeoJSON payload, got ${res.totalBytes} bytes`);
+    assert.ok(res.firstChunk.startsWith('{"type":"FeatureCollection","generatedAt":"2026-10-26T12:00:00Z","features":['));
+    assert.ok(res.lastChunk.endsWith(']}'));
+  }
+  assert.ok(
+    peakDeltaMiB < 15,
+    `expected peak live heap delta < 15 MiB under 4 concurrent 47k GeoJSON streams, got ${peakDeltaMiB.toFixed(2)} MiB`,
+  );
+  assert.ok(
+    retainedDeltaMiB < 5,
+    `expected retained heap delta < 5 MiB after 4 concurrent 47k GeoJSON streams, got ${retainedDeltaMiB.toFixed(2)} MiB`,
+  );
+});

@@ -47,6 +47,7 @@ const CONTENT_TYPES = {
   json: 'application/json; charset=utf-8',
   geojson: 'application/geo+json; charset=utf-8',
   live: 'application/json; charset=utf-8',
+  liveGeojson: 'application/geo+json; charset=utf-8',
 };
 
 const FILE_NAMES = {
@@ -54,6 +55,7 @@ const FILE_NAMES = {
   json: 'stations.public.json',
   geojson: 'stations.public.geojson',
   live: 'stations.live.json.gz',
+  liveGeojson: 'stations.live.geojson.gz',
 };
 
 const REQUIRED_VENDOR_LOCATORS = {
@@ -162,6 +164,8 @@ export function buildDeployArtifacts(catalogue, {
     throw new Error('Live catalogue still contains alternateSources');
   }
   const liveBytes = gzipSync(Buffer.from(JSON.stringify(liveDocument)));
+  const liveGeojson = catalogueToGeoJson(liveDocument.stations, catalogue.generatedAt);
+  const liveGeojsonBytes = gzipSync(Buffer.from(JSON.stringify(liveGeojson)));
   const hydratedText = JSON.stringify(document);
   const hydratedBytes = Buffer.byteLength(hydratedText);
   if (hydratedBytes > maxHydratedBytes) {
@@ -180,6 +184,7 @@ export function buildDeployArtifacts(catalogue, {
       { kind: 'json', text: JSON.stringify(publicDocument), contentType: CONTENT_TYPES.json },
       { kind: 'geojson', text: JSON.stringify(geojson), contentType: CONTENT_TYPES.geojson },
       { kind: 'live', bytes: liveBytes, contentType: CONTENT_TYPES.live, contentEncoding: 'gzip' },
+      { kind: 'liveGeojson', bytes: liveGeojsonBytes, contentType: CONTENT_TYPES.liveGeojson, contentEncoding: 'gzip' },
     ],
   };
 }
@@ -258,6 +263,19 @@ export function verifyUploadedArtifact(artifact, downloadedBytes, expectedGenera
     const parsed = JSON.parse(raw);
     if (parsed.generatedAt !== expectedGeneratedAt || !Array.isArray(parsed.stations) || parsed.stations.length !== expectedLiveStations) {
       throw new Error('Uploaded artifact "live" failed decompressed content verification');
+    }
+    return;
+  }
+  if (artifact.kind === 'liveGeojson') {
+    const raw = gunzipSync(downloadedBytes).toString('utf8');
+    const parsed = JSON.parse(raw);
+    if (
+      parsed.type !== 'FeatureCollection' ||
+      parsed.generatedAt !== expectedGeneratedAt ||
+      !Array.isArray(parsed.features) ||
+      parsed.features.length !== expectedLiveStations
+    ) {
+      throw new Error('Uploaded artifact "liveGeojson" failed decompressed content verification');
     }
     return;
   }

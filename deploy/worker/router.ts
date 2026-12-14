@@ -36,17 +36,18 @@ const CONTENT_TYPES: Record<PublicCatalogueKind, string> = {
   json: 'application/json; charset=utf-8',
   geojson: 'application/geo+json; charset=utf-8',
   live: 'application/json; charset=utf-8',
+  liveGeojson: 'application/geo+json; charset=utf-8',
 };
 
 const CATALOGUE_CACHE_CONTROL = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=86400';
 const RESPONSE_CACHE_VERSION = 'v2';
-const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'country', 'vendor', 'category', 'place', 'landform', 'launch']);
+const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'cursor', 'country', 'vendor', 'category', 'place', 'landform', 'launch']);
 
 /**
  * Identifies `/api/stations/catalogue` requests with no filter parameters.
  * They are the only route whose body is served from the published public
  * objects; `format` selects geojson and `profile=live` selects the lean
- * wind-only object. Unknown parameters are ignored, matching the handler.
+ * wind-only object (JSON or GeoJSON). Unknown parameters are ignored, matching the handler.
  */
 export function unfilteredCatalogueKind(url: URL): PublicCatalogueKind | null {
   const pathname =
@@ -57,10 +58,8 @@ export function unfilteredCatalogueKind(url: URL): PublicCatalogueKind | null {
   }
   const profile = url.searchParams.get('profile');
   if (profile !== null) {
-    // The lean profile is JSON-only; a GeoJSON request falls through to the
-    // handler, which converts the lean station set itself.
     if (profile !== LIVE_CATALOGUE_PROFILE) return null;
-    return url.searchParams.get('format') === 'geojson' ? null : 'live';
+    return url.searchParams.get('format') === 'geojson' ? 'liveGeojson' : 'live';
   }
   return url.searchParams.get('format') === 'geojson' ? 'geojson' : 'json';
 }
@@ -111,8 +110,10 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
         const hit = catalogueSeconds > 0 ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs) : null;
         if (hit) return negotiateEncoding(conditionalResponse(hit, request), request);
         const response = await publicCatalogueResponse(deps, kind, request.headers.get('If-None-Match'), isHead);
-        if (!isHead) await store(key, response, catalogueSeconds, context);
-        return negotiateEncoding(response, request);
+        if (response !== null) {
+          if (!isHead) await store(key, response, catalogueSeconds, context);
+          return negotiateEncoding(response, request);
+        }
       }
     }
     const eligible = responseSeconds > 0 && (request.method === 'GET' || isHead)
@@ -199,9 +200,12 @@ async function publicCatalogueResponse(
   kind: PublicCatalogueKind,
   ifNoneMatch: string | null,
   isHead: boolean,
-): Promise<Response> {
+): Promise<Response | null> {
   const object = await deps.getPublicObject(kind, ifNoneMatch);
   if (!object) {
+    // Rollout-safe fallback: older R2 manifests may not include `liveGeojson`,
+    // so fall through to the streaming API handler instead of returning 503.
+    if (kind === 'liveGeojson') return null;
     return new Response(isHead ? null : JSON.stringify({ error: 'catalogue not published' }), {
       status: 503,
       headers: {

@@ -51,7 +51,8 @@ All routes accept `GET` and `HEAD`. Selection query params are shared:
 | `place` | CSV of `airport` / `mountain` (physical siting; unknown stations excluded) |
 | `landform` | CSV of `summit` / `ridge` / `slope` / `valley` / `flat` |
 | `launch` | Nearest-launch slug |
-| `limit` | Max stations returned |
+| `limit` | Max stations returned (also page size when paired with `cursor` on `/catalogue`) |
+| `cursor` | Opaque revision-bound pagination cursor on `/catalogue`; returns `409` if the catalogue revision changes mid-traversal |
 | `format` | `geojson` on `/catalogue` and `/feed` |
 | `profile` | `live` on `/catalogue` returns the lean wind-only document (see below) |
 | `hours` | History window on `/feed` (validated against `maxHistoryHours`) |
@@ -158,7 +159,9 @@ live in [Deploy](deploy.md#cache-configuration).
 Cloudflare Cache API entries are local to a data center and may be evicted;
 soft/hard expiry is implemented explicitly. This is not a global refresh lock.
 The local explorer uses an in-memory cache. Unfiltered public catalogues stream
-from R2 (the live profile is pre-gzipped); hosts without R2 memoize encoded bytes.
+from R2 (the live JSON and GeoJSON profiles are pre-gzipped); hosts without R2
+memoize encoded bytes up to `maxMemoizedCatalogueStations` (default 5,000) and
+stream larger catalogues chunk-by-chunk.
 
 ## Batching and subrequests
 

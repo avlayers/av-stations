@@ -22,14 +22,16 @@ function publicObjects() {
     json: { etag: '"json-etag"', bytes: encoder.encode('{"stations":"public-json"}'), contentEncoding: null },
     geojson: { etag: '"geojson-etag"', bytes: encoder.encode('{"type":"FeatureCollection"}'), contentEncoding: null },
     live: { etag: '"live-etag"', bytes: gzipSync(encoder.encode('{"stations":"live-json"}')), contentEncoding: 'gzip' },
+    liveGeojson: { etag: '"live-geojson-etag"', bytes: gzipSync(encoder.encode('{"type":"FeatureCollection","features":[]}')), contentEncoding: 'gzip' },
   };
   const calls = [];
   return {
     calls,
     published: true,
+    missingKinds: new Set(),
     async getPublicObject(kind, ifNoneMatch) {
       calls.push({ kind, ifNoneMatch });
-      if (!this.published) return null;
+      if (!this.published || this.missingKinds.has(kind)) return null;
       const object = objects[kind];
       return {
         etag: object.etag,
@@ -83,10 +85,11 @@ test('unfilteredCatalogueKind only matches the catalogue route without filter pa
   assert.equal(kind('/api/stations/catalogue?format=json'), 'json');
   assert.equal(kind('/api/stations/catalogue?format=geojson'), 'geojson');
   assert.equal(kind('/api/stations/catalogue?profile=live'), 'live');
-  assert.equal(kind('/api/stations/catalogue?profile=live&format=geojson'), null);
+  assert.equal(kind('/api/stations/catalogue?profile=live&format=geojson'), 'liveGeojson');
   assert.equal(kind('/api/stations/catalogue?profile=unknown'), null);
   assert.equal(kind('/api/stations/catalogue?bbox=-123,47,-121,49'), null);
   assert.equal(kind('/api/stations/catalogue?format=geojson&limit=1'), null);
+  assert.equal(kind('/api/stations/catalogue?cursor=abc'), null);
   assert.equal(kind('/api/stations/catalogue?profile=live&country=US'), null);
   assert.equal(kind('/api/stations/catalogue?country=US'), null);
   assert.equal(kind('/api/stations/catalogue?v=1'), 'json');
@@ -296,14 +299,35 @@ test('unfiltered catalogue streams the published object with cache and CORS head
   assert.equal(rejectedGzip.headers.get('Content-Encoding'), null);
   assert.deepEqual(await rejectedGzip.json(), { stations: 'live-json' });
 
+  // Unfiltered live GeoJSON streams from R2 pre-gzipped when published.
+  const liveGeojson = await router(request('/api/stations/catalogue?profile=live&format=geojson', { headers: { 'Accept-Encoding': 'gzip' } }));
+  assert.equal(liveGeojson.status, 200);
+  assert.equal(liveGeojson.headers.get('Content-Type'), 'application/geo+json; charset=utf-8');
+  assert.equal(liveGeojson.headers.get('Content-Encoding'), 'gzip');
+  assert.equal(liveGeojson.headers.get('ETag'), '"live-geojson-etag"');
+  assert.equal(gunzipSync(Buffer.from(await liveGeojson.arrayBuffer())).toString('utf8'), '{"type":"FeatureCollection","features":[]}');
+
   assert.deepEqual(objects.calls, [
     { kind: 'json', ifNoneMatch: null },
     { kind: 'geojson', ifNoneMatch: null },
     { kind: 'live', ifNoneMatch: null },
     { kind: 'live', ifNoneMatch: null },
     { kind: 'live', ifNoneMatch: null },
+    { kind: 'liveGeojson', ifNoneMatch: null },
   ]);
   assert.equal(hydratedLoads(), 0, 'public objects never load the hydrated catalogue');
+});
+
+test('missing liveGeojson R2 object falls back cleanly to the streaming API handler', async () => {
+  const { router, objects, hydratedLoads } = createFixture();
+  objects.missingKinds.add('liveGeojson');
+  const response = await router(request('/api/stations/catalogue?profile=live&format=geojson'));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'application/geo+json; charset=utf-8');
+  const body = await response.json();
+  assert.equal(body.type, 'FeatureCollection');
+  assert.ok(body.features.length > 0);
+  assert.equal(hydratedLoads(), 1);
 });
 
 test('unfiltered catalogue honours If-None-Match and HEAD', async () => {
