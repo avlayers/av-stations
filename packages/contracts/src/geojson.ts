@@ -58,6 +58,9 @@ export function pilotFreshnessThresholds(
   };
 }
 
+/** Observations more than 2 minutes ahead of `servedAt` are rejected as bogus future timestamps. */
+export const MAX_FUTURE_SKEW_MS = 2 * 60_000;
+
 export function pilotFreshness(
   input: {
     readonly observedAt: string;
@@ -68,6 +71,10 @@ export function pilotFreshness(
   meta: Pick<StationMeta, 'recommendedPollSeconds'>,
   category: StationCategory = 'freeflight',
 ): FreshnessStatus {
+  const servedMs = Date.parse(input.servedAt);
+  const observedMs = Date.parse(input.observedAt);
+  if (!Number.isFinite(servedMs) || !Number.isFinite(observedMs)) return 'stale';
+  if (servedMs - observedMs < -MAX_FUTURE_SKEW_MS) return 'stale';
   return freshness(input, pilotFreshnessThresholds(meta, category));
 }
 

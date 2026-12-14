@@ -1,4 +1,4 @@
-import { defaultCategoryForVendor, pilotFreshness } from '@stations/contracts';
+import { MAX_FUTURE_SKEW_MS, defaultCategoryForVendor, pilotFreshness } from '@stations/contracts';
 import type { WindyDataEntry } from './data.ts';
 
 export interface WindMetric {
@@ -24,8 +24,11 @@ export function windDirectionRotation(direction: number | null): number | null {
 export function presentMarker(entry: WindyDataEntry, nowMs: number) {
   const observation = entry.observation?.status === 'ok' ? entry.observation : null;
   const reading = observation?.reading ?? null;
-  const ageMs = reading && entry.servedAt !== null && entry.receivedAtMs !== null
-    ? Math.max(0, Date.parse(entry.servedAt) - Date.parse(reading.observedAt)) + Math.max(0, nowMs - entry.receivedAtMs)
+  const serverAgeMs = reading && entry.servedAt !== null && entry.receivedAtMs !== null
+    ? Date.parse(entry.servedAt) - Date.parse(reading.observedAt)
+    : null;
+  const ageMs = serverAgeMs !== null && Number.isFinite(serverAgeMs) && serverAgeMs >= -MAX_FUTURE_SKEW_MS && entry.receivedAtMs !== null
+    ? Math.max(0, serverAgeMs) + Math.max(0, nowMs - entry.receivedAtMs)
     : null;
   const age = ageMs !== null && Number.isFinite(ageMs) ? Math.floor(ageMs / 60_000) : null;
   const freshness = reading && observation && entry.servedAt !== null && entry.receivedAtMs !== null

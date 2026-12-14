@@ -219,6 +219,19 @@ test('catalogueToGeoJson and feedToGeoJson emit valid GeoJSON FeatureCollections
     pilotFreshness({ observedAt: '2026-10-26T12:04:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
     'stale',
   );
+  // Future-dated observations beyond MAX_FUTURE_SKEW_MS (120s) must never be classified live/aging
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T12:22:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'live',
+  );
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T12:22:01Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'stale',
+  );
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T18:20:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'stale',
+  );
 
   // Distant records (>50km) with the same UID must not inherit wrong country/region from an unverified seed
   const distantMerge = mergeCatalogueStations([

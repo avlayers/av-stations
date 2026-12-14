@@ -68,8 +68,12 @@ test('age and pilot freshness advance from server time using monotonic elapsed t
   assert.equal(presentStation(entry, metric, 301_000).age, '5 min ago');
   assert.equal(presentStation(entry, metric, 301_000).freshness, 'aging');
   assert.equal(presentStation(entry, metric, 1_001_000).freshness, 'stale');
-  const future = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T12:10:00Z' } } };
-  assert.equal(presentStation(future, metric, 61_000).age, '1 min ago');
+  const minorFuture = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T12:01:30Z' } } };
+  assert.equal(presentStation(minorFuture, metric, 61_000).age, '1 min ago');
+  assert.equal(presentStation(minorFuture, metric, 61_000).freshness, 'live');
+  const bogusFuture = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T18:00:30Z' } } };
+  assert.equal(presentStation(bogusFuture, metric, 61_000).age, 'Unknown age');
+  assert.equal(presentStation(bogusFuture, metric, 61_000).freshness, 'stale');
   const noObservation = { ...entry, status: 'catalogue', observation: null, servedAt: null, receivedAtMs: null };
   const view = presentStation(noObservation, metric, 61_000);
   assert.equal(view.status, 'Not yet loaded');
