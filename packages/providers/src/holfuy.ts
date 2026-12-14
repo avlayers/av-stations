@@ -440,6 +440,21 @@ export function parseHolfuyWeatherPageHtml(
   return { station, isActive };
 }
 
+function extractCookieHeader(headers: Headers): string {
+  const rawCookies =
+    typeof headers.getSetCookie === 'function'
+      ? headers.getSetCookie()
+      : [headers.get('set-cookie')].filter((value): value is string => Boolean(value));
+  const pairs: string[] = [];
+  for (const raw of rawCookies) {
+    const pair = raw.split(';', 1)[0]?.trim();
+    if (pair && pair.includes('=')) {
+      pairs.push(pair);
+    }
+  }
+  return pairs.join('; ');
+}
+
 async function fetchHolfuyKeylessWidget(
   environment: ResolvedEnvironment,
   stationId: string,
@@ -451,19 +466,26 @@ async function fetchHolfuyKeylessWidget(
   }
 
   const pageUrl = `${options.pageBaseUrl ?? HOLFUY_PAGE_URL}/${encodeURIComponent(stationId)}`;
+  // Use redirect: 'manual' (supported across Node and all Cloudflare workerd
+  // versions) so 3xx responses fail closed via !res.ok without following
+  // redirects or leaking cookies.
   const pageRes = await environment.fetch(pageUrl, {
     headers: { 'User-Agent': environment.userAgent },
     signal: AbortSignal.timeout(8_000),
-    redirect: 'error',
+    redirect: 'manual',
   });
-  if (!pageRes.ok) {
-    throw new Error(`Holfuy page returned ${pageRes.status}`);
-  }
-  const cookieHeader = pageRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+  let cookieHeader = '';
   try {
-    await pageRes.body?.cancel();
-  } catch {
-    // ignore
+    if (!pageRes.ok) {
+      throw new Error(`Holfuy page returned ${pageRes.status}`);
+    }
+    cookieHeader = extractCookieHeader(pageRes.headers);
+  } finally {
+    try {
+      await pageRes.body?.cancel();
+    } catch {
+      // ignore
+    }
   }
 
   const widgetUrl = `${options.widgetJsonUrl ?? HOLFUY_WIDGET_JSON_URL}?k=${encodeURIComponent(stationId)}`;
@@ -475,9 +497,14 @@ async function fetchHolfuyKeylessWidget(
       Referer: pageUrl,
     },
     signal: AbortSignal.timeout(8_000),
-    redirect: 'error',
+    redirect: 'manual',
   });
   if (!widgetRes.ok) {
+    try {
+      await widgetRes.body?.cancel();
+    } catch {
+      // ignore
+    }
     throw new Error(`Holfuy widget endpoint returned ${widgetRes.status}`);
   }
   const text = await boundedResponseText(widgetRes, 128 * 1024, 'Holfuy widget');

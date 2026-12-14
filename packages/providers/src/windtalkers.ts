@@ -330,7 +330,7 @@ export const loadWeatherLinkStation = defineStationAdapter<
     }
 
     const fetchEnvironment = cookie
-      ? { ...environment, fetch: (input: RequestInfo | URL, init?: RequestInit) => environment.fetch(input, { ...init, redirect: 'error' }) }
+      ? { ...environment, fetch: (input: RequestInfo | URL, init?: RequestInit) => environment.fetch(input, { ...init, redirect: 'manual' }) }
       : environment;
     const text = await fetchUpstreamText(fetchEnvironment, {
       url: endpointUrl,

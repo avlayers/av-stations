@@ -66,7 +66,7 @@ test('public Holfuy fallback preserves cached source time and bounds the respons
     if (url.includes('/en/weather/')) return new Response('', { headers: { 'set-cookie': 'session=test; Path=/' } });
     widgetCalls += 1;
     assert.equal(init.headers.Cookie, 'session=test');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     return new Response(JSON.stringify({ speed: 18, timestamp: '2020-01-01T00:00:00Z' }));
   });
   env.now = () => new Date(nowMs);
@@ -88,6 +88,30 @@ test('public Holfuy fallback preserves cached source time and bounds the respons
   });
   const oversized = await loadHolfuyStation({ station: holfuy }, { environment: oversizedEnv });
   assert.equal(oversized.status, 'unavailable');
+
+  // Multiple Set-Cookie headers are forwarded and 3xx redirects fail closed.
+  const multiCookieEnv = environment(async (input, init) => {
+    const url = String(input);
+    if (url.includes('api.holfuy.com')) return new Response('', { status: 403 });
+    if (url.includes('/en/weather/')) {
+      assert.equal(init.redirect, 'manual');
+      const headers = new Headers();
+      headers.append('set-cookie', 'cf_clearance=abc; Path=/; HttpOnly');
+      headers.append('set-cookie', 'PHPSESSID=xyz; Path=/');
+      return new Response('', { headers });
+    }
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.Cookie, 'cf_clearance=abc; PHPSESSID=xyz');
+    return new Response(JSON.stringify({ speed: 18, timestamp: '2020-01-01T00:00:00Z' }));
+  });
+  assert.equal((await loadHolfuyStation({ station: holfuy }, { environment: multiCookieEnv })).status, 'ok');
+
+  const redirectEnv = environment(async input => {
+    const url = String(input);
+    if (url.includes('api.holfuy.com')) return new Response('', { status: 403 });
+    return new Response('', { status: 302, headers: { location: 'https://untrusted.example/' } });
+  });
+  assert.equal((await loadHolfuyStation({ station: holfuy }, { environment: redirectEnv })).status, 'unavailable');
 });
 
 test('authenticated Holfuy cache is never reused across credentials or by public loaders', async () => {
@@ -112,7 +136,7 @@ test('WeatherLink metadata cannot send a server cookie to another origin', async
   let requests = 0;
   const env = environment(async (_input, init) => {
     requests += 1;
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     return new Response(JSON.stringify({ wind: 10, timestamp: anchor }));
   });
   const redirected = { ...station('weatherlink'), locator: { endpointUrl: 'https://untrusted.example/bulletin' } };
