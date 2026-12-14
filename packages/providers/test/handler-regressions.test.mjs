@@ -435,18 +435,67 @@ test('/feed emits X-Feed-Requested, X-Feed-Truncated, and X-Feed-Unknown headers
 });
 
 test('/feed handles stations with longitude=180 and non-IANA timeZone without meteo config errors', async () => {
-  const boundaryStation = station('edge', {
-    longitude: 180,
-    timeZone: 'Not/A_Real_Zone',
-  });
+  const stations = [
+    station('edge', {
+      longitude: 180,
+      timeZone: 'Not/A_Real_Zone',
+    }),
+    station('wn1', {
+      uid: 'windnerd:wn1', vendor: 'windnerd', nativeId: 'wn1',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { stationKey: 'wn1', locationId: 42 },
+    }),
+    station('12345', {
+      uid: 'tempest:12345', vendor: 'tempest', nativeId: '12345',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { stationId: 12345 },
+    }),
+    station('AA:BB:CC:DD:EE:FF', {
+      uid: 'ecowitt:AA:BB:CC:DD:EE:FF', vendor: 'ecowitt', nativeId: 'AA:BB:CC:DD:EE:FF',
+      elevationM: 200, longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { mac: 'AA:BB:CC:DD:EE:FF' },
+    }),
+    station('campbell-bad-tz', {
+      uid: 'campbell:bad-tz', vendor: 'campbell', nativeId: 'bad-tz',
+      longitude: 180, timeZone: 'Not/A_Real_Zone',
+      locator: { baseUrl: 'https://logger.example/data', source: 'bad-tz' },
+    }),
+    station('campbell-ok-tz', {
+      uid: 'campbell:ok-tz', vendor: 'campbell', nativeId: 'ok-tz',
+      longitude: 180, timeZone: 'Pacific/Auckland',
+      locator: { baseUrl: 'https://logger.example/data', source: 'ok-tz' },
+    }),
+  ];
   const handler = createStationsApiHandler({
-    catalogue: catalogue([boundaryStation]),
+    catalogue: catalogue(stations),
     basePath: '/api/stations',
+    credentials: {
+      tempestToken: 'test-token',
+      ecowittApplicationKey: 'test-app-key',
+      ecowittApiKey: 'test-api-key',
+    },
+    environment: {
+      fetch: async () => new Response('not found', { status: 404 }),
+      cache: memoryCache(),
+      logger: () => {},
+    },
   });
-  const response = await handler(request('feed?ids=custom:edge'));
+  const ids = stations.map(s => s.uid).join(',');
+  const response = await handler(request(`feed?ids=${encodeURIComponent(ids)}`));
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.stations.length, 1);
-  assert.equal(body.stations[0].longitude, -180);
-  assert.equal(body.stations[0].timeZone, null);
+  assert.equal(body.stations.length, stations.length);
+  for (const entry of body.stations) {
+    assert.equal(entry.longitude, -180, `${entry.id} longitude must normalize to -180`);
+    if (entry.id === 'campbell:ok-tz') {
+      assert.equal(entry.timeZone, 'Pacific/Auckland');
+    } else {
+      assert.equal(entry.timeZone, null, `${entry.id} invalid timeZone must null out`);
+    }
+    if (entry.id === 'campbell:bad-tz') {
+      assert.equal(entry.reason, 'not_configured');
+    } else if (entry.id !== 'custom:edge') {
+      assert.equal(entry.reason, 'upstream_error', `${entry.id} must pass meteo config validation`);
+    }
+  }
 });
