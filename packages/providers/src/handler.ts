@@ -19,8 +19,11 @@ import {
   isStationVendor,
   LIVE_CATALOGUE_PROFILE,
   parseStationFeedJson,
+  pilotFreshness,
   toPublicCatalogueStation,
+  type AlternateStationSource,
   type CatalogueStation,
+  type Station,
   type StationCatalogueDocument,
   type StationCategory,
   type Landform,
@@ -51,7 +54,7 @@ import {
   toLiveCatalogueDocument,
   toLiveCatalogueStation,
 } from './live-catalogue.ts';
-import { toStationConfigs } from './registry.ts';
+import { providerForVendor, toStationConfig, toStationConfigs } from './registry.ts';
 import type { ProviderCredentials } from './types.ts';
 
 export type { StationCachePolicy, StationRequestContext } from './station-cache.ts';
@@ -130,6 +133,52 @@ function parseStrictCsvFilter<T extends string>(
     else return 'invalid';
   }
   return out.size > 0 ? out : 'invalid';
+}
+
+function stationForAlternateSource(
+  primary: CatalogueStation,
+  alt: AlternateStationSource,
+): CatalogueStation {
+  const defaults = providerForVendor(alt.vendor)?.defaults;
+  return {
+    ...primary,
+    uid: alt.uid,
+    vendor: alt.vendor,
+    nativeId: alt.nativeId,
+    locator: alt.locator,
+    capabilities: alt.capabilities,
+    samplingWindowSeconds: defaults?.samplingWindowSeconds ?? primary.samplingWindowSeconds,
+    recommendedPollSeconds: defaults?.recommendedPollSeconds ?? primary.recommendedPollSeconds,
+    alternateSources: undefined,
+  };
+}
+
+function isStaleStationObservation(
+  station: Station,
+  meta: CatalogueStation,
+  nowMs: number,
+): boolean {
+  if (station.status !== 'ok') return false;
+  const servedAt = new Date(nowMs).toISOString();
+  const category = meta.category ?? defaultCategoryForVendor(meta.vendor);
+  return (
+    pilotFreshness(
+      {
+        observedAt: station.reading.observedAt,
+        servedAt,
+        receivedAtMs: nowMs,
+        nowMs,
+      },
+      meta,
+      category,
+    ) === 'stale'
+  );
+}
+
+function stationObservedAtMs(station: Station): number | null {
+  if (station.status !== 'ok') return null;
+  const parsed = Date.parse(station.reading.observedAt);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 const utf8Encoder = new TextEncoder();
@@ -225,6 +274,7 @@ export function createStationsApiHandler(
     JSON.stringify([options.credentials ?? {}, options.cachePolicy ?? {}, synopticWithinMinutes]),
   );
   const stationKeys = new WeakMap<CatalogueStation, Promise<string>>();
+  const alternateViews = new WeakMap<AlternateStationSource, CatalogueStation>();
   const feedRequests = new AsyncLocalStorage<{ stations: StationConfigInput[]; primaryStationId?: string }>();
   const delegate = createStationFeedHandler({
     stations: () => feedRequests.getStore()?.stations ?? [],
@@ -650,20 +700,33 @@ export function createStationsApiHandler(
     const tracked = isFeedRoute || currentRoute;
     const results: StationCacheResult[] = [];
     const batches = new Map<string, Promise<BatchPreloadResult>>();
+    const batchFailedVendors = new Set<StationVendor>();
     const configs = toStationConfigs(capped, options.credentials);
+    const buildRouteConfig = (
+      routeStation: CatalogueStation,
+      rawConfig?: StationConfigInput,
+    ): StationConfigInput =>
+      routeStation.vendor === 'synoptic' &&
+      options.synopticWithinMinutes !== undefined &&
+      selectedSynoptic
+        ? customStationConfig(routeStation, ({ environment, historyHours, mode }) =>
+            loadSynopticStation(
+              { station: routeStation, token: selectedSynoptic.token },
+              { environment, historyHours, mode, withinMinutes: synopticWithinMinutes },
+            ),
+          )
+        : (rawConfig ?? toStationConfig(routeStation, options.credentials));
+    const routeIdentity = (routeStation: CatalogueStation): Promise<string> => {
+      let identity = stationKeys.get(routeStation);
+      if (!identity) {
+        identity = cacheIdentity(JSON.stringify(routeStation));
+        stationKeys.set(routeStation, identity);
+      }
+      return identity;
+    };
     const stationConfigs: StationConfigInput[] = tracked ? configs.map((rawConfig, i) => {
       const station = capped[i]!;
-      const config =
-        station.vendor === 'synoptic' &&
-        options.synopticWithinMinutes !== undefined &&
-        selectedSynoptic
-          ? customStationConfig(station, ({ environment, historyHours, mode }) =>
-              loadSynopticStation(
-                { station, token: selectedSynoptic.token },
-                { environment, historyHours, mode, withinMinutes: synopticWithinMinutes },
-              ),
-            )
-          : rawConfig;
+      const config = buildRouteConfig(station, rawConfig);
       return {
       vendor: 'custom' as const,
       id: config.id,
@@ -675,63 +738,107 @@ export function createStationsApiHandler(
       pageUrl: config.pageUrl,
       load: async loadContext => {
         const mode = includeHistory === false ? 'current' : loadContext.mode;
-        let identity = stationKeys.get(station);
-        if (!identity) {
-          identity = cacheIdentity(JSON.stringify(station));
-          stationKeys.set(station, identity);
-        }
-        const key = `station/v1/${await cacheScope}/${catalogueDoc.generatedAt}/${await identity}/${mode}/${mode === 'full' ? loadContext.historyHours : ''}`;
-        const result = await stationCache.read(key, station, async () => {
-          let environment = loadContext.environment;
-          // Only cache misses enter this vendor barrier; other vendors start immediately.
-          if (station.vendor === 'awc' || station.vendor === 'synoptic') {
-            let batch = batches.get(station.vendor);
-            if (!batch) {
-              batch = prewarmBatchFeedCache(
-                capped.filter(s => s.vendor === station.vendor),
-                options.credentials,
-                environment,
-                { context, synopticWithinMinutes },
-              );
-              batches.set(station.vendor, batch);
-            }
-            const preloaded = await batch;
-            const normalizedId = station.nativeId.trim().toUpperCase();
-            const preloadedText = preloaded.rowsByNativeId.get(normalizedId);
-            if (preloadedText !== undefined) {
-              const cacheKey =
-                station.vendor === 'awc'
-                  ? awcStationCacheKey(normalizedId)
-                  : synopticScope
-                    ? synopticStationCacheKey(await synopticScope, synopticWithinMinutes, normalizedId)
-                    : null;
-              if (cacheKey) {
-                environment = withPreloadedCache(environment, cacheKey, preloadedText);
+        const loadRoute = async (
+          routeStation: CatalogueStation,
+          routeConfig: StationConfigInput,
+          allowBatchPreload: boolean,
+        ): Promise<StationCacheResult> => {
+          const identity = await routeIdentity(routeStation);
+          const key = `station/v1/${await cacheScope}/${catalogueDoc.generatedAt}/${identity}/${mode}/${mode === 'full' ? loadContext.historyHours : ''}`;
+          return stationCache.read(key, routeStation, async () => {
+            let environment = loadContext.environment;
+            // Only cache misses enter this vendor barrier; other vendors start immediately.
+            if (allowBatchPreload && (routeStation.vendor === 'awc' || routeStation.vendor === 'synoptic')) {
+              let batch = batches.get(routeStation.vendor);
+              if (!batch) {
+                batch = prewarmBatchFeedCache(
+                  capped.filter(s => s.vendor === routeStation.vendor),
+                  options.credentials,
+                  environment,
+                  { context, synopticWithinMinutes },
+                );
+                batches.set(routeStation.vendor, batch);
               }
-            } else if (preloaded.sharedFailure) {
-              const sourceLabel =
-                station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
-              return unavailableStation(
-                stationMetaFromCatalogue(station, sourceLabel),
-                preloaded.sharedFailure.reason,
-              );
-            } else if (preloaded.absentIds.has(normalizedId)) {
-              const sourceLabel =
-                station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
-              return unavailableStation(
-                stationMetaFromCatalogue(station, sourceLabel),
-                'contract_break',
-              );
+              const preloaded = await batch;
+              const normalizedId = routeStation.nativeId.trim().toUpperCase();
+              const preloadedText = preloaded.rowsByNativeId.get(normalizedId);
+              if (preloadedText !== undefined) {
+                const cacheKey =
+                  routeStation.vendor === 'awc'
+                    ? awcStationCacheKey(normalizedId)
+                    : synopticScope
+                      ? synopticStationCacheKey(await synopticScope, synopticWithinMinutes, normalizedId)
+                      : null;
+                if (cacheKey) {
+                  environment = withPreloadedCache(environment, cacheKey, preloadedText);
+                }
+              } else if (preloaded.sharedFailure) {
+                batchFailedVendors.add(routeStation.vendor);
+                const sourceLabel =
+                  routeStation.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
+                return unavailableStation(
+                  stationMetaFromCatalogue(routeStation, sourceLabel),
+                  preloaded.sharedFailure.reason,
+                );
+              } else if (preloaded.absentIds.has(normalizedId)) {
+                const sourceLabel =
+                  routeStation.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
+                return unavailableStation(
+                  stationMetaFromCatalogue(routeStation, sourceLabel),
+                  'contract_break',
+                );
+              }
+            }
+            const loadOptions = { stations: [routeConfig], environment, historyHours: loadContext.historyHours };
+            const loaded = mode === 'current'
+              ? (await loadStationCurrent({ ...loadOptions, stationId: routeConfig.id })).station
+              : (await loadStationFeed(loadOptions)).stations[0]!;
+            return mode === 'current' && loaded.status === 'ok' ? { ...loaded, history: null } : loaded;
+          }, context);
+        };
+
+        const primaryResult = await loadRoute(station, config, true);
+        const nowMs = loadContext.environment.now().getTime();
+        let chosen = primaryResult;
+        const alternates = station.alternateSources ?? [];
+        const primaryNeedsFailover =
+          alternates.length > 0 &&
+          (primaryResult.station.status !== 'ok' ||
+            isStaleStationObservation(primaryResult.station, station, nowMs));
+
+        if (primaryNeedsFailover) {
+          for (const alt of alternates) {
+            if (alt.uid === station.uid) continue;
+            if (alt.vendor === station.vendor && batchFailedVendors.has(alt.vendor)) continue;
+            let altStation = alternateViews.get(alt);
+            if (!altStation) {
+              altStation = stationForAlternateSource(station, alt);
+              alternateViews.set(alt, altStation);
+            }
+            const altConfig = buildRouteConfig(altStation);
+            const altResult = await loadRoute(altStation, altConfig, false);
+            if (altResult.station.status !== 'ok') continue;
+            const normalized: StationCacheResult = {
+              ...altResult,
+              station: { ...altResult.station, id: station.uid },
+            };
+            if (!isStaleStationObservation(normalized.station, altStation, nowMs)) {
+              chosen = normalized;
+              break;
+            }
+            const chosenObserved = stationObservedAtMs(chosen.station);
+            const altObserved = stationObservedAtMs(normalized.station);
+            if (
+              chosen.station.status !== 'ok' ||
+              (altObserved !== null && (chosenObserved === null || altObserved > chosenObserved))
+            ) {
+              chosen = normalized;
             }
           }
-          const loadOptions = { stations: [config], environment, historyHours: loadContext.historyHours };
-          const loaded = mode === 'current'
-            ? (await loadStationCurrent({ ...loadOptions, stationId: config.id })).station
-            : (await loadStationFeed(loadOptions)).stations[0]!;
-          return mode === 'current' && loaded.status === 'ok' ? { ...loaded, history: null } : loaded;
-        }, context);
-        results.push(result);
-        return result.station;
+        }
+
+        results.push(chosen);
+        return chosen.station;
       },
     };
     }) : configs;

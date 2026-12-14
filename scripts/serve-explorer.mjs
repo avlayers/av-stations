@@ -8,8 +8,9 @@ import {
   CATALOGUE_SCHEMA_VERSION,
   mergeCatalogueStations,
   parseStationCatalogueJson,
+  parseStationUid,
 } from '@stations/contracts';
-import { INITIAL_SCOPE_REGIONS } from '@stations/geography';
+import { INITIAL_SCOPE_REGIONS, distanceKm } from '@stations/geography';
 import {
   INITIAL_SEED_STATIONS,
   createProviderFetch,
@@ -64,13 +65,43 @@ export function loadExplorerCatalogue(options = {}) {
   const targetRegionsKey = JSON.stringify([...targetRegions].sort());
 
   const seedLocators = new Map();
+  const seedSources = new Map();
+  const toHydratedSource = raw => {
+    if (
+      !raw ||
+      typeof raw.uid !== 'string' ||
+      !raw.locator ||
+      typeof raw.locator !== 'object' ||
+      Object.keys(raw.locator).length === 0 ||
+      !raw.capabilities ||
+      typeof raw.capabilities !== 'object'
+    ) {
+      return null;
+    }
+    const parsed = parseStationUid(raw.uid);
+    if (!parsed) return null;
+    return {
+      uid: raw.uid,
+      vendor: parsed.vendor,
+      nativeId: parsed.nativeId,
+      locator: raw.locator,
+      capabilities: raw.capabilities,
+      latitude: typeof raw.latitude === 'number' ? raw.latitude : null,
+      longitude: typeof raw.longitude === 'number' ? raw.longitude : null,
+      elevationM: typeof raw.elevationM === 'number' ? raw.elevationM : null,
+    };
+  };
   for (const station of INITIAL_SEED_STATIONS) {
     if (station.locator && Object.keys(station.locator).length > 0) {
       seedLocators.set(station.uid, station.locator);
     }
+    const source = toHydratedSource(station);
+    if (source) seedSources.set(station.uid, source);
   }
   const unwrappedLocators = new Map();
   const directLocators = new Map();
+  const unwrappedSources = new Map();
+  const directSources = new Map();
   if (existsSync(cacheDir)) {
     let files = [];
     try {
@@ -135,6 +166,8 @@ export function loadExplorerCatalogue(options = {}) {
           continue;
         }
         directLocators.set(raw.uid, raw.locator);
+        const directSource = toHydratedSource(raw);
+        if (directSource) directSources.set(raw.uid, directSource);
         if (raw.vendor === 'zephyr' || raw.vendor === 'windsmobi') {
           const unwrapped = unwrapAggregatorStation(raw);
           if (
@@ -144,6 +177,8 @@ export function loadExplorerCatalogue(options = {}) {
             Object.keys(unwrapped.locator).length > 0
           ) {
             unwrappedLocators.set(unwrapped.uid, unwrapped.locator);
+            const unwrappedSource = toHydratedSource(unwrapped);
+            if (unwrappedSource) unwrappedSources.set(unwrapped.uid, unwrappedSource);
           }
         }
       }
@@ -151,18 +186,63 @@ export function loadExplorerCatalogue(options = {}) {
   }
 
   const lookupLocator = uid => directLocators.get(uid) ?? unwrappedLocators.get(uid) ?? seedLocators.get(uid);
+  const lookupSource = uid => directSources.get(uid) ?? unwrappedSources.get(uid) ?? seedSources.get(uid);
+  const hydrateAlternateSources = station => {
+    const byUid = new Map();
+    for (const existing of station.alternateSources ?? []) {
+      if (existing.uid !== station.uid) byUid.set(existing.uid, existing);
+    }
+    for (const alias of station.aliases ?? []) {
+      if (alias === station.uid || byUid.has(alias)) continue;
+      const source = lookupSource(alias);
+      if (!source) continue;
+      if (
+        source.latitude !== null &&
+        source.longitude !== null &&
+        distanceKm(station, { latitude: source.latitude, longitude: source.longitude }) > 5
+      ) {
+        continue;
+      }
+      if (
+        station.elevationM !== null &&
+        source.elevationM !== null &&
+        Math.abs(station.elevationM - source.elevationM) > 150
+      ) {
+        continue;
+      }
+      byUid.set(source.uid, {
+        uid: source.uid,
+        vendor: source.vendor,
+        nativeId: source.nativeId,
+        locator: source.locator,
+        capabilities: source.capabilities,
+      });
+    }
+    if (byUid.size === 0) return undefined;
+    return [...byUid.values()].sort((a, b) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+  };
   const baseStations = publicDoc?.stations ?? INITIAL_SEED_STATIONS;
   const hydrated = publicDoc
     ? baseStations.map(station => {
         const loc = lookupLocator(station.uid);
-        return loc ? { ...station, locator: loc } : station;
+        const alternateSources = hydrateAlternateSources(station);
+        if (!loc && !alternateSources) return station;
+        return {
+          ...station,
+          ...(loc ? { locator: loc } : {}),
+          ...(alternateSources ? { alternateSources } : {}),
+        };
       })
     : mergeCatalogueStations([
         INITIAL_SEED_STATIONS,
-        baseStations.map(station => ({
-          ...station,
-          locator: lookupLocator(station.uid) ?? station.locator,
-        })),
+        baseStations.map(station => {
+          const alternateSources = hydrateAlternateSources(station);
+          return {
+            ...station,
+            locator: lookupLocator(station.uid) ?? station.locator,
+            ...(alternateSources ? { alternateSources } : {}),
+          };
+        }),
       ]);
 
   return {

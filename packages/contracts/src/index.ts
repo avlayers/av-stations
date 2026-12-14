@@ -73,6 +73,7 @@ export {
   STATION_CATEGORIES,
   STATION_PLACES,
   STATION_VENDORS,
+  alternateStationSourceSchema,
   applyStationOverrides,
   catalogueStationSchema,
   deduplicateCatalogueStations,
@@ -112,6 +113,7 @@ export {
 export type { Landform, TerrainSample } from './terrain.ts';
 
 export type {
+  AlternateStationSource,
   ApplyStationOverridesOptions,
   CatalogueStation,
   LaunchSite,
