@@ -6,13 +6,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
 import { parseStationCatalogueJson } from '@stations/contracts';
-<<<<<<< HEAD
 import { buildDeployArtifacts, putObjectArgs } from '../export-deploy-catalogue.mjs';
-import { CHECKPOINTS_KEY, isMissingObject } from '../sync-crawl-checkpoints.mjs';
-import { planWorkerSecrets } from '../sync-worker-secrets.mjs';
-=======
-import { RUN_STATE_FILE } from '../crawl-na.mjs';
-import { buildDeployArtifacts } from '../export-deploy-catalogue.mjs';
 import {
   DEFAULT_MIN_LAUNCHES_INDEXED,
   evaluatePublicationGates,
@@ -20,12 +14,12 @@ import {
 } from '../publication-gates.mjs';
 import {
   CHECKPOINTS_KEY,
+  RUN_STATE_FILE,
   isMissingObject,
   runCheckpointsKey,
   uploadCheckpoints,
 } from '../sync-crawl-checkpoints.mjs';
 import { planWorkerSecrets, validateWorkerSecretEnv } from '../sync-worker-secrets.mjs';
->>>>>>> 89bc68f (fix(crawl): disambiguate Synoptic tokens, classify denials, protect checkpoints, and enforce publication gates (#23))
 import { readWorkerConfig } from '../workspace.mjs';
 
 const catalogue = {
@@ -288,6 +282,12 @@ test('publication gates pass cleanly on the committed catalogue with non-zero 10
     report.metrics.candidateLaunchesCovered10Km > 500,
     `expected >500 launches covered within 10 km, got ${report.metrics.candidateLaunchesCovered10Km}`,
   );
+});
+
+test('sync-crawl-checkpoints.mjs has no dependency on built workspace packages so it runs before pnpm build:packages', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../sync-crawl-checkpoints.mjs'), 'utf8');
+  assert.doesNotMatch(source, /from\s+['"]@stations\//);
+  assert.doesNotMatch(source, /from\s+['"]\.\/crawl-na\.mjs['"]/);
 });
 
 test('catalogue.yml enables --carry-forward on scheduled runs and never overwrites last-good checkpoints on failure', () => {

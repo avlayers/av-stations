@@ -38,6 +38,7 @@ import {
   toStationConfigs,
   unwrapAggregatorStation,
 } from '@stations/providers';
+import { RUN_STATE_FILE } from './sync-crawl-checkpoints.mjs';
 import { loadDotEnv } from './workspace.mjs';
 
 loadDotEnv();
@@ -180,7 +181,7 @@ export function loadKnownLaunches({
 }
 
 export const DEFAULT_VERIFY_SAMPLE_SIZE = 24;
-export const RUN_STATE_FILE = '_run-state.json';
+export { RUN_STATE_FILE };
 
 const ALLOWED_DIAGNOSTIC_OUTCOMES = new Set([
   'ok',

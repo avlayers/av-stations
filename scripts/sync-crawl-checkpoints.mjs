@@ -17,11 +17,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { RUN_STATE_FILE } from './crawl-na.mjs';
 import { readWorkerConfig, root, wrangler } from './workspace.mjs';
 
 /** One tarball in the private bucket, next to the catalogue objects. */
 export const CHECKPOINTS_KEY = 'checkpoints/stations-crawl.tar.gz';
+
+/** Sidecar file inside `.cache/stations-crawl/` recording vendors that failed in the latest run. */
+export const RUN_STATE_FILE = '_run-state.json';
 
 /** Key for a failed or partial run's checkpoint snapshot, never overwriting last-good. */
 export function runCheckpointsKey(runId) {
