@@ -54,6 +54,14 @@ export async function cacheResponse(
 ): Promise<void> {
   if (!cache || response.status !== 200 || ttlSeconds <= 0) return;
   const reader = response.body?.getReader();
+  const contentLengthHeader = response.headers.get('Content-Length');
+  const parsedLength = contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader.trim())
+    ? Number(contentLengthHeader.trim())
+    : null;
+  const expectedLength = parsedLength !== null && Number.isSafeInteger(parsedLength) ? parsedLength : null;
+  const controllerRef: { current: ReadableStreamDefaultController<Uint8Array> | null } = { current: null };
+  let aborted = false;
+  let receivedBytes = 0;
   try {
     const headers = new Headers(response.headers);
     headers.set(STORED_AT, String(now));
@@ -61,13 +69,32 @@ export async function cacheResponse(
     headers.set(CACHE_CONTROL, headers.get('Cache-Control') ?? 'no-store');
     headers.set('Cache-Control', `public, max-age=${ttlSeconds}`);
     headers.delete('Age');
-    const body = reader ? new ReadableStream({
+    const body = reader ? new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef.current = controller;
+      },
       async pull(controller) {
         try {
           const { done, value } = await reader.read();
-          if (done) controller.close();
-          else controller.enqueue(value);
-        } catch (error) { controller.error(error); }
+          if (aborted) return;
+          if (done) {
+            if (expectedLength !== null && receivedBytes !== expectedLength) {
+              controller.error(new Error(`Truncated cache body: expected ${expectedLength} bytes, got ${receivedBytes}`));
+              return;
+            }
+            controller.close();
+          } else {
+            receivedBytes += value.byteLength;
+            if (expectedLength !== null && receivedBytes > expectedLength) {
+              controller.error(new Error(`Oversized cache body: expected ${expectedLength} bytes, got ${receivedBytes}`));
+              void reader.cancel().catch(() => {});
+              return;
+            }
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          if (!aborted) controller.error(error);
+        }
       },
       cancel: reason => reader.cancel(reason),
     }) : null;
@@ -75,7 +102,13 @@ export async function cacheResponse(
       ? { headers, encodeBody: 'manual' }
       : { headers };
     await withDeadline(cache.put(key, new Response(body, init)), timeoutMs, 'Edge cache timed out');
-  } catch {
+  } catch (error) {
+    aborted = true;
+    try {
+      controllerRef.current?.error(error instanceof Error ? error : new Error('Edge cache fill aborted'));
+    } catch {
+      // Controller may already be closed or errored.
+    }
     void reader?.cancel().catch(() => {});
     // A failed cache fill must not discard a successful source response.
   }

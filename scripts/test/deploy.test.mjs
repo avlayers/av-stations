@@ -6,7 +6,16 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
 import { parseStationCatalogueJson } from '@stations/contracts';
-import { buildDeployArtifacts, putObjectArgs } from '../export-deploy-catalogue.mjs';
+import {
+  buildDeployArtifacts,
+  publishRevisionedArtifacts,
+  putObjectArgs,
+} from '../export-deploy-catalogue.mjs';
+import { loadExplorerCatalogue } from '../serve-explorer.mjs';
+import {
+  catalogueManifestKey,
+  createRevisionedCatalogue,
+} from '../../deploy/worker/catalogue.ts';
 import {
   DEFAULT_MIN_LAUNCHES_INDEXED,
   evaluatePublicationGates,
@@ -388,4 +397,303 @@ test('web/.assetsignore excludes TS sources, configs, maps and unbundled CSS fro
   for (const expectedAllowed of ['index.html', 'xct.html', 'xct-use.html', 'dist/app.js', 'dist/styles.css']) {
     assert.equal(isIgnored(expectedAllowed), false, `Expected ${expectedAllowed} to remain publishable`);
   }
+});
+
+test('loadExplorerCatalogue preserves unwrapped aggregator locators, orders by scope/generatedAt, and isolates corrupt checkpoints', t => {
+  const catalogueDir = mkdtempSync(join(tmpdir(), 'stations-cat-'));
+  const checkpointsDir = mkdtempSync(join(tmpdir(), 'stations-ckpts-'));
+  t.after(() => {
+    rmSync(catalogueDir, { recursive: true, force: true });
+    rmSync(checkpointsDir, { recursive: true, force: true });
+  });
+
+  const baseStation = (uid, vendor, nativeId, country = 'NZ') => ({
+    uid,
+    vendor,
+    nativeId,
+    name: uid,
+    latitude: -41.3,
+    longitude: 174.8,
+    elevationM: 10,
+    country,
+    region: null,
+    timeZone: 'Pacific/Auckland',
+    pageUrl: null,
+    capabilities: { gustLull: true, temperature: true, conditions: false, history: true },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+    locator: {},
+  });
+
+  // Public stations.json has unwrapped UIDs (holfuy, windguru, awc, openwindmap) + direct ecan with empty locators.
+  const publicDoc = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-14T00:00:00.000Z',
+    regions: ['NZ'],
+    stations: [
+      baseStation('holfuy:901', 'holfuy', '901'),
+      baseStation('windguru:777', 'windguru', '777'),
+      baseStation('awc:NZWN', 'awc', 'NZWN'),
+      baseStation('openwindmap:4242', 'openwindmap', '4242'),
+      baseStation('ecan:1234', 'ecan', '1234'),
+    ],
+  };
+  writeFileSync(join(catalogueDir, 'stations.json'), JSON.stringify(publicDoc));
+
+  // 1. Corrupt checkpoint file (must not abort scanning for other vendors in non-strict mode, must fail in strict mode).
+  writeFileSync(join(checkpointsDir, 'aaa-corrupt.json'), '{not valid json');
+
+  // 2. Older checkpoint with stale locator for ecan:1234 (must be overwritten by newer generatedAt).
+  writeFileSync(
+    join(checkpointsDir, 'zzz-old-ecan.json'),
+    JSON.stringify({
+      vendor: 'ecan',
+      scope: { schemaVersion: 1, regions: ['NZ'], remote: true },
+      generatedAt: '2026-12-10T00:00:00.000Z',
+      stations: [
+        { ...baseStation('ecan:1234', 'ecan', '1234'), locator: { stationId: 'OLD-1234' } },
+      ],
+    }),
+  );
+
+  // 3. Wrong-scope checkpoint (regions: ['US']) — must be ignored for NZ scope.
+  writeFileSync(
+    join(checkpointsDir, 'bbb-wrong-scope.json'),
+    JSON.stringify({
+      vendor: 'holfuy',
+      scope: { schemaVersion: 1, regions: ['US'], remote: true },
+      generatedAt: '2026-12-14T05:00:00.000Z',
+      stations: [
+        { ...baseStation('holfuy:901', 'holfuy', '901', 'US'), locator: { stationId: 'WRONG-SCOPE' } },
+      ],
+    }),
+  );
+
+  // 4. Current-scope aggregator checkpoints (zephyr + windsmobi) carrying pre-unwrap UIDs + newer ecan checkpoint.
+  writeFileSync(
+    join(checkpointsDir, 'zephyr-current.json'),
+    JSON.stringify({
+      vendor: 'zephyr',
+      scope: { schemaVersion: 1, regions: ['NZ'], remote: true },
+      generatedAt: '2026-12-14T01:00:00.000Z',
+      stations: [
+        { ...baseStation('zephyr:h901', 'zephyr', 'h901'), locator: { zephyrType: 'holfuy', externalId: '901' } },
+        { ...baseStation('zephyr:wg777', 'zephyr', 'wg777'), locator: { zephyrType: 'windguru', externalId: '777' } },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(checkpointsDir, 'windsmobi-current.json'),
+    JSON.stringify({
+      vendor: 'windsmobi',
+      scope: { schemaVersion: 1, regions: ['NZ'], remote: true },
+      generatedAt: '2026-12-14T01:00:00.000Z',
+      stations: [
+        { ...baseStation('windsmobi:nzwn', 'windsmobi', 'nzwn'), locator: { pvCode: 'metar', pvId: 'nzwn' } },
+        { ...baseStation('windsmobi:owm4242', 'windsmobi', 'owm4242'), locator: { pvCode: 'pioupiou', pvId: '4242' } },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(checkpointsDir, 'aaa-new-ecan.json'),
+    JSON.stringify({
+      vendor: 'ecan',
+      scope: { schemaVersion: 1, regions: ['NZ'], remote: true },
+      generatedAt: '2026-12-14T02:00:00.000Z',
+      stations: [
+        { ...baseStation('ecan:1234', 'ecan', '1234'), locator: { stationId: 'NEW-1234' } },
+      ],
+    }),
+  );
+
+  // Non-strict mode warns on corrupt file but still hydrates all unwrapped & newer stations!
+  const warnings = [];
+  const loaded = loadExplorerCatalogue({
+    catalogueDir,
+    cacheDir: checkpointsDir,
+    strictCheckpoints: false,
+    warn: msg => warnings.push(msg),
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /aaa-corrupt\.json/);
+  const byUid = new Map(loaded.stations.map(s => [s.uid, s]));
+  assert.deepEqual(byUid.get('holfuy:901').locator, { stationId: '901' });
+  assert.deepEqual(byUid.get('windguru:777').locator, { stationId: '777' });
+  assert.deepEqual(byUid.get('awc:NZWN').locator, { icaoId: 'NZWN' });
+  assert.deepEqual(byUid.get('openwindmap:4242').locator, { stationId: '4242' });
+  assert.deepEqual(byUid.get('ecan:1234').locator, { stationId: 'NEW-1234' });
+
+  // Strict mode (used by export-deploy-catalogue) fails on corrupt checkpoint.
+  assert.throws(
+    () => loadExplorerCatalogue({ catalogueDir, cacheDir: checkpointsDir, strictCheckpoints: true, warn: () => {} }),
+    /Refusing to export with corrupt crawl checkpoints:[\s\S]*aaa-corrupt\.json/,
+  );
+});
+
+test('buildDeployArtifacts enforces per-vendor required locator validation', () => {
+  // 100% locator loss on a single vendor fails even when overall hydration is > 50%.
+  const lostOneVendor = {
+    ...catalogue,
+    stations: catalogue.stations.map(s => (s.vendor === 'holfuy' ? { ...s, locator: {} } : s)),
+  };
+  assert.throws(
+    () => buildDeployArtifacts(lostOneVendor),
+    /Per-vendor locator validation failed:[\s\S]*vendor "holfuy" has 0 of \d+ stations carrying a locator/,
+  );
+
+  // Missing required field on a locator-dependent vendor (windnerd requires locationId).
+  const badWindnerd = {
+    ...catalogue,
+    stations: catalogue.stations.map((s, idx) =>
+      s.vendor === 'windnerd' && idx === 0 ? { ...s, locator: { stationKey: s.nativeId } } : s,
+    ),
+  };
+  assert.throws(
+    () => buildDeployArtifacts(badWindnerd),
+    /vendor "windnerd" has 1 of \d+ stations missing required locator fields \(locationId\)/,
+  );
+});
+
+test('simulated upload failure after 1, 2, or 3 R2 putObject calls leaves Worker serving one consistent revision', async t => {
+  const outDir = mkdtempSync(join(tmpdir(), 'stations-atomic-r2-'));
+  t.after(() => rmSync(outDir, { recursive: true, force: true }));
+
+  const prefix = 'catalogue/stations';
+  const bucket = 'stations-catalogue-private';
+  const objects = new Map();
+  let etagSeq = 0;
+
+  const store = {
+    async head(key) {
+      const entry = objects.get(key);
+      return entry ? { httpEtag: entry.etag, size: entry.bytes.byteLength } : null;
+    },
+    async get(key, options) {
+      const entry = objects.get(key);
+      if (!entry) return null;
+      const base = { httpEtag: entry.etag, size: entry.bytes.byteLength };
+      if (options?.onlyIf?.get('If-None-Match') === entry.etag) return base;
+      return {
+        ...base,
+        body: new Blob([entry.bytes]).stream(),
+        text: async () => entry.bytes.toString('utf8'),
+      };
+    },
+  };
+
+  const getObjectFn = ({ key }) => objects.get(key)?.bytes ?? null;
+  const makePutObjectFn = (failOnCall = null) => {
+    let calls = 0;
+    return ({ key, file }) => {
+      calls += 1;
+      if (failOnCall !== null && calls === failOnCall) {
+        throw new Error(`Simulated R2 failure on putObject #${calls} (${key})`);
+      }
+      objects.set(key, { etag: `"e${++etagSeq}"`, bytes: readFileSync(file) });
+    };
+  };
+
+  const writeBuilt = built =>
+    built.artifacts.map(artifact => {
+      const file = join(outDir, `${artifact.kind}.bin`);
+      writeFileSync(file, artifact.text ?? artifact.bytes);
+      return { ...artifact, file };
+    });
+
+  // 1. Publish Revision 1 cleanly.
+  const rev1Cat = { ...catalogue, generatedAt: '2026-10-27T08:00:00.000Z' };
+  const built1 = buildDeployArtifacts(rev1Cat);
+  const pub1 = publishRevisionedArtifacts({
+    bucket,
+    prefix,
+    mode: 'remote',
+    built: built1,
+    written: writeBuilt(built1),
+    outDir,
+    putObjectFn: makePutObjectFn(),
+    getObjectFn,
+    now: () => new Date('2026-10-27T08:01:00.000Z'),
+    log: () => {},
+  });
+  assert.equal(pub1.manifest.previous, null);
+
+  let nowMs = 0;
+  const workerCatalogue = createRevisionedCatalogue({
+    store,
+    prefix,
+    revalidateMs: 1_000,
+    now: () => nowMs,
+  });
+  assert.equal((await workerCatalogue.loadHydrated()).generatedAt, '2026-10-27T08:00:00.000Z');
+  const live1 = await workerCatalogue.getPublicObject('live', null);
+  assert.equal(
+    JSON.parse(gunzipSync(Buffer.from(await new Response(live1.body).arrayBuffer())).toString('utf8')).generatedAt,
+    '2026-10-27T08:00:00.000Z',
+  );
+
+  // 2. Simulate upload failure after 1, 2, and 3 putObject calls for Revision 2.
+  const rev2Cat = { ...catalogue, generatedAt: '2026-10-28T08:00:00.000Z' };
+  const built2 = buildDeployArtifacts(rev2Cat);
+  const written2 = writeBuilt(built2);
+
+  for (const completedPuts of [1, 2, 3]) {
+    assert.throws(
+      () =>
+        publishRevisionedArtifacts({
+          bucket,
+          prefix,
+          mode: 'remote',
+          built: built2,
+          written: written2,
+          outDir,
+          putObjectFn: makePutObjectFn(completedPuts + 1),
+          getObjectFn,
+          now: () => new Date('2026-10-28T08:01:00.000Z'),
+          log: () => {},
+        }),
+      new RegExp(`Simulated R2 failure on putObject #${completedPuts + 1}`),
+    );
+
+    // Manifest still points to Revision 1 and Worker serves Revision 1 across all 4 objects!
+    const activeManifest = JSON.parse(objects.get(catalogueManifestKey(prefix)).bytes.toString('utf8'));
+    assert.equal(activeManifest.revisionId, pub1.revisionId);
+
+    nowMs += 2_000;
+    assert.equal((await workerCatalogue.loadHydrated()).generatedAt, '2026-10-27T08:00:00.000Z');
+    const pubJson = await workerCatalogue.getPublicObject('json', null);
+    assert.equal(JSON.parse(await new Response(pubJson.body).text()).generatedAt, '2026-10-27T08:00:00.000Z');
+    const pubGeo = await workerCatalogue.getPublicObject('geojson', null);
+    assert.equal(JSON.parse(await new Response(pubGeo.body).text()).generatedAt, '2026-10-27T08:00:00.000Z');
+    const pubLive = await workerCatalogue.getPublicObject('live', null);
+    assert.equal(
+      JSON.parse(gunzipSync(Buffer.from(await new Response(pubLive.body).arrayBuffer())).toString('utf8')).generatedAt,
+      '2026-10-27T08:00:00.000Z',
+    );
+  }
+
+  // 3. Complete Revision 2 cleanly -> Worker switches atomically and previous revision is retained for rollback.
+  const pub2 = publishRevisionedArtifacts({
+    bucket,
+    prefix,
+    mode: 'remote',
+    built: built2,
+    written: written2,
+    outDir,
+    putObjectFn: makePutObjectFn(),
+    getObjectFn,
+    now: () => new Date('2026-10-28T08:02:00.000Z'),
+    log: () => {},
+  });
+  assert.equal(pub2.manifest.previous.revisionId, pub1.revisionId);
+  assert.deepEqual(pub2.manifest.previous.keys, pub1.keys);
+
+  nowMs += 2_000;
+  assert.equal((await workerCatalogue.loadHydrated()).generatedAt, '2026-10-28T08:00:00.000Z');
+  const pubJson2 = await workerCatalogue.getPublicObject('json', null);
+  assert.equal(JSON.parse(await new Response(pubJson2.body).text()).generatedAt, '2026-10-28T08:00:00.000Z');
+  const pubLive2 = await workerCatalogue.getPublicObject('live', null);
+  assert.equal(
+    JSON.parse(gunzipSync(Buffer.from(await new Response(pubLive2.body).arrayBuffer())).toString('utf8')).generatedAt,
+    '2026-10-28T08:00:00.000Z',
+  );
 });
