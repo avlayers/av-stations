@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { cacheConfigFromEnv } from '../config.ts';
 
@@ -23,4 +24,15 @@ test('worker cache timings preserve handler defaults and accept deployment overr
   assert.equal(config.cacheFillTimeoutMs, 2000);
   assert.equal(config.catalogueTimeoutMs, 8000);
   for (const value of ['-1', '', 'NaN', 'Infinity']) assert.throws(() => cacheConfigFromEnv({ RESPONSE_CACHE_SECONDS: value }), /RESPONSE_CACHE_SECONDS/);
+});
+
+test('wrangler.json enables fetch_redirect_error for adapters that pass redirect: error', () => {
+  const wranglerConfig = JSON.parse(
+    readFileSync(new URL('../../../wrangler.json', import.meta.url), 'utf8'),
+  );
+  assert.ok(
+    Array.isArray(wranglerConfig.compatibility_flags) &&
+      wranglerConfig.compatibility_flags.includes('fetch_redirect_error'),
+    'wrangler.json must include "fetch_redirect_error" in compatibility_flags',
+  );
 });
