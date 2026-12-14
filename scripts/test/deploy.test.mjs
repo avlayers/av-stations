@@ -42,7 +42,10 @@ test('deploy artifacts keep locators private and share one generatedAt', () => {
   const built = buildDeployArtifacts(catalogue);
   assert.equal(built.stations, INITIAL_SEED_STATIONS.length);
   assert.ok(built.hydratedStations > 0);
-  assert.deepEqual(built.artifacts.map(artifact => artifact.kind), ['hydrated', 'json', 'geojson', 'live', 'liveGeojson']);
+  assert.deepEqual(
+    built.artifacts.map(artifact => artifact.kind),
+    ['hydrated', 'json', 'geojson', 'live', 'liveGeojson', 'mapDirectory', 'mapDirectoryAll'],
+  );
 
   const [hydrated, json, geojson] = built.artifacts.slice(0, 3).map(artifact => JSON.parse(artifact.text));
   assert.equal(hydrated.generatedAt, catalogue.generatedAt);

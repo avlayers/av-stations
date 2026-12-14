@@ -55,6 +55,7 @@ All routes accept `GET` and `HEAD`. Selection query params are shared:
 | `cursor` | Opaque revision-bound pagination cursor on `/catalogue`; returns `409` if the catalogue revision changes mid-traversal |
 | `format` | `geojson` on `/catalogue` and `/feed` |
 | `profile` | `live` on `/catalogue` returns the lean wind-only document (see below) |
+| `scope` | `default` (launch corridor + `freeflight`/`mountain`/`airport`/`marine`) or `all` on `/map-directory.bin` and `/map-snapshot.bin` |
 | `hours` | History window on `/feed` (validated against `maxHistoryHours`) |
 | `history` | `0` on `/feed` loads current readings only and returns `history: null`. `1` or absent keeps the history window |
 
@@ -66,6 +67,8 @@ All routes accept `GET` and `HEAD`. Selection query params are shared:
 | `/live` | Live stream when the vendor supports it | |
 | `/history` | Archive window when available | |
 | `/climatology` | Climatology when available | |
+| `/map-directory.bin` | Compact columnar binary station directory (`application/octet-stream`, pre-gzipped) | Long-lived edge cache (`max-age=86400`, `stale-while-revalidate=604800`); embeds 32-byte `catalogueRevision` digest |
+| `/map-snapshot.bin` | Bulk observation snapshot indexed by `dirIndex` (`application/octet-stream`, pre-gzipped) | Refreshed by Worker cron (`*/2 * * * *`), edge-cached (`max-age=45`, `stale-while-revalidate=120`); clients reject revision mismatch and refresh `/map-directory.bin` |
 
 Invalid filters fail closed with `400`. Missing routes return `404`.
 

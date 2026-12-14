@@ -1,4 +1,4 @@
-import { CATALOGUE_SCHEMA_VERSION, type StationCatalogueDocument } from '@stations/contracts';
+import { CATALOGUE_SCHEMA_VERSION, type MapSnapshotScope, type StationCatalogueDocument } from '@stations/contracts';
 import { withDeadline } from './deadline.ts';
 
 /**
@@ -10,6 +10,8 @@ import { withDeadline } from './deadline.ts';
  *   unfiltered `/catalogue` route so the Worker never materialises them.
  * - `live` / `liveGeojson`: the lean wind-only catalogue (JSON and GeoJSON),
  *   streamed pre-gzipped with `Content-Encoding: gzip`.
+ * - `mapDirectory` / `mapDirectoryAll`: compact columnar binary directories
+ *   for all-zoom map rendering, streamed pre-gzipped with `Content-Encoding: gzip`.
  */
 export function catalogueKeys(prefix: string) {
   return {
@@ -18,11 +20,17 @@ export function catalogueKeys(prefix: string) {
     geojson: `${prefix}.public.geojson`,
     live: `${prefix}.live.json.gz`,
     liveGeojson: `${prefix}.live.geojson.gz`,
+    mapDirectory: `${prefix}.map-directory.bin.gz`,
+    mapDirectoryAll: `${prefix}.map-directory-all.bin.gz`,
   } as const;
 }
 
 export function catalogueManifestKey(prefix: string): string {
   return `${prefix}.manifest.json`;
+}
+
+export function mapSnapshotKey(prefix: string, scope: MapSnapshotScope = 'default'): string {
+  return `${prefix}/snapshots/map-snapshot${scope === 'all' ? '-all' : ''}.bin.gz`;
 }
 
 export function revisionCatalogueKeys(prefix: string, revisionId: string) {
@@ -36,6 +44,8 @@ export function revisionCatalogueKeys(prefix: string, revisionId: string) {
     geojson: `${base}/stations.public.geojson`,
     live: `${base}/stations.live.json.gz`,
     liveGeojson: `${base}/stations.live.geojson.gz`,
+    mapDirectory: `${base}/stations.map-directory.bin.gz`,
+    mapDirectoryAll: `${base}/stations.map-directory-all.bin.gz`,
   } as const;
 }
 
@@ -45,6 +55,8 @@ export interface CatalogueRevisionKeys {
   readonly geojson: string;
   readonly live: string;
   readonly liveGeojson?: string;
+  readonly mapDirectory?: string;
+  readonly mapDirectoryAll?: string;
 }
 
 export interface CatalogueRevisionPointer {
@@ -59,7 +71,13 @@ export interface CatalogueManifest extends CatalogueRevisionPointer {
   readonly previous?: CatalogueRevisionPointer | null;
 }
 
-export type PublicCatalogueKind = 'json' | 'geojson' | 'live' | 'liveGeojson';
+export type PublicCatalogueKind =
+  | 'json'
+  | 'geojson'
+  | 'live'
+  | 'liveGeojson'
+  | 'mapDirectory'
+  | 'mapDirectoryAll';
 
 /** Content coding a stored object carries, so the Worker can echo it. */
 function contentEncodingForKey(key: string): string | null {
@@ -70,6 +88,7 @@ function contentEncodingForKey(key: string): string | null {
 export interface StoredObject {
   readonly httpEtag: string;
   readonly size: number;
+  readonly customMetadata?: Readonly<Record<string, string>>;
 }
 
 export interface StoredObjectBody extends StoredObject {
@@ -82,6 +101,20 @@ export interface CatalogueObjectStore {
   get(key: string, options?: { readonly onlyIf?: Headers }): Promise<StoredObject | StoredObjectBody | null>;
 }
 
+export interface WritableSnapshotStore extends CatalogueObjectStore {
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | string,
+    options?: {
+      readonly httpMetadata?: {
+        readonly contentType?: string;
+        readonly contentEncoding?: string;
+      };
+      readonly customMetadata?: Record<string, string>;
+    },
+  ): Promise<unknown>;
+}
+
 export interface PublicCatalogueObject {
   /** Quoted HTTP entity tag of the stored object. */
   readonly etag: string;
@@ -90,6 +123,8 @@ export interface PublicCatalogueObject {
   readonly body: ReadableStream<Uint8Array> | null;
   /** Stored content coding, `gzip` for pre-compressed objects. */
   readonly contentEncoding: string | null;
+  /** Optional R2 custom metadata (e.g. `catalogueRevision`, `generatedAt`). */
+  readonly customMetadata?: Readonly<Record<string, string>>;
 }
 
 /** Reads a public catalogue object, honouring `If-None-Match` inside the store. */
@@ -108,6 +143,7 @@ export async function getPublicCatalogueObject(
     size: object.size,
     body: 'body' in object ? object.body : null,
     contentEncoding: contentEncodingForKey(key),
+    ...(object.customMetadata ? { customMetadata: object.customMetadata } : {}),
   };
 }
 
@@ -344,8 +380,13 @@ export function parseCatalogueManifest(text: string): CatalogueManifest {
       throw new Error(`Catalogue manifest is missing key "${field}"`);
     }
   }
-  if (keys.liveGeojson !== undefined && (typeof keys.liveGeojson !== 'string' || !keys.liveGeojson)) {
-    throw new Error('Catalogue manifest has invalid key "liveGeojson"');
+  for (const optionalField of ['liveGeojson', 'mapDirectory', 'mapDirectoryAll'] as const) {
+    if (
+      keys[optionalField] !== undefined &&
+      (typeof keys[optionalField] !== 'string' || !keys[optionalField])
+    ) {
+      throw new Error(`Catalogue manifest has invalid key "${optionalField}"`);
+    }
   }
   return parsed as CatalogueManifest;
 }
