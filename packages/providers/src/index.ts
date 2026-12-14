@@ -391,6 +391,15 @@ export {
 } from './live-catalogue.ts';
 
 export {
+  assembleMapSnapshot,
+  buildMapDirectoryForCatalogue,
+  type AssembleMapSnapshotOptions,
+  type AssembledMapSnapshot,
+  type AssembledScopeSnapshot,
+  type BuiltMapDirectory,
+} from './map-snapshot.ts';
+
+export {
   MAX_OBSERVATION_AGE_DAYS,
   MAX_OBSERVATION_AGE_MS,
   MAX_OBSERVATION_AGE_SECONDS,

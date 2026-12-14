@@ -19,8 +19,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { catalogueToGeoJson, toPublicStationCatalogue } from '@stations/contracts';
-import { toLiveCatalogueDocument } from '@stations/providers';
+import { catalogueToGeoJson, decodeMapDirectory, toPublicStationCatalogue } from '@stations/contracts';
+import { buildMapDirectoryForCatalogue, toLiveCatalogueDocument } from '@stations/providers';
 import {
   catalogueKeys,
   catalogueManifestKey,
@@ -48,6 +48,8 @@ const CONTENT_TYPES = {
   geojson: 'application/geo+json; charset=utf-8',
   live: 'application/json; charset=utf-8',
   liveGeojson: 'application/geo+json; charset=utf-8',
+  mapDirectory: 'application/octet-stream',
+  mapDirectoryAll: 'application/octet-stream',
 };
 
 const FILE_NAMES = {
@@ -56,6 +58,8 @@ const FILE_NAMES = {
   geojson: 'stations.public.geojson',
   live: 'stations.live.json.gz',
   liveGeojson: 'stations.live.geojson.gz',
+  mapDirectory: 'stations.map-directory.bin.gz',
+  mapDirectoryAll: 'stations.map-directory-all.bin.gz',
 };
 
 export const REQUIRED_VENDOR_LOCATORS = {
@@ -166,6 +170,12 @@ export function buildDeployArtifacts(catalogue, {
   const liveBytes = gzipSync(Buffer.from(JSON.stringify(liveDocument)));
   const liveGeojson = catalogueToGeoJson(liveDocument.stations, catalogue.generatedAt);
   const liveGeojsonBytes = gzipSync(Buffer.from(JSON.stringify(liveGeojson)));
+  // Build compact columnar binary directories from `publicDocument` (preserving
+  // `launchContext` and `landform` before the lean live projection strips them).
+  const mapDirectoryDefault = buildMapDirectoryForCatalogue(publicDocument, 'default');
+  const mapDirectoryAll = buildMapDirectoryForCatalogue(publicDocument, 'all');
+  const mapDirectoryBytes = gzipSync(Buffer.from(mapDirectoryDefault.bytes));
+  const mapDirectoryAllBytes = gzipSync(Buffer.from(mapDirectoryAll.bytes));
   const hydratedText = JSON.stringify(document);
   const hydratedBytes = Buffer.byteLength(hydratedText);
   if (hydratedBytes > maxHydratedBytes) {
@@ -179,12 +189,18 @@ export function buildDeployArtifacts(catalogue, {
     stations: catalogue.stations.length,
     hydratedStations: hydratedCount,
     liveStations: liveDocument.stations.length,
+    mapDirectoryStations: mapDirectoryDefault.stations.length,
+    mapDirectoryAllStations: mapDirectoryAll.stations.length,
+    mapDirectoryRevision: mapDirectoryDefault.catalogueRevisionHex,
+    mapDirectoryAllRevision: mapDirectoryAll.catalogueRevisionHex,
     artifacts: [
       { kind: 'hydrated', text: hydratedText, contentType: CONTENT_TYPES.hydrated },
       { kind: 'json', text: JSON.stringify(publicDocument), contentType: CONTENT_TYPES.json },
       { kind: 'geojson', text: JSON.stringify(geojson), contentType: CONTENT_TYPES.geojson },
       { kind: 'live', bytes: liveBytes, contentType: CONTENT_TYPES.live, contentEncoding: 'gzip' },
       { kind: 'liveGeojson', bytes: liveGeojsonBytes, contentType: CONTENT_TYPES.liveGeojson, contentEncoding: 'gzip' },
+      { kind: 'mapDirectory', bytes: mapDirectoryBytes, contentType: CONTENT_TYPES.mapDirectory, contentEncoding: 'gzip' },
+      { kind: 'mapDirectoryAll', bytes: mapDirectoryAllBytes, contentType: CONTENT_TYPES.mapDirectoryAll, contentEncoding: 'gzip' },
     ],
   };
 }
@@ -279,6 +295,15 @@ export function verifyUploadedArtifact(artifact, downloadedBytes, expectedGenera
     }
     return;
   }
+  if (artifact.kind === 'mapDirectory' || artifact.kind === 'mapDirectoryAll') {
+    const raw = gunzipSync(downloadedBytes);
+    const parsed = decodeMapDirectory(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+    const expectedScope = artifact.kind === 'mapDirectoryAll' ? 'all' : 'default';
+    if (parsed.scope !== expectedScope || parsed.generatedAt !== expectedGeneratedAt) {
+      throw new Error(`Uploaded artifact "${artifact.kind}" failed binary directory verification`);
+    }
+    return;
+  }
   const parsed = JSON.parse(downloadedBytes.toString('utf8'));
   if (parsed.generatedAt !== expectedGeneratedAt) {
     throw new Error(`Uploaded artifact "${artifact.kind}" generatedAt mismatch`);
@@ -308,7 +333,13 @@ export function publishRevisionedArtifacts({
       const existing = parseCatalogueManifest(existingManifestBytes.toString('utf8'));
       previous =
         existing.revisionId !== revisionId
-          ? { revisionId: existing.revisionId, generatedAt: existing.generatedAt, keys: existing.keys }
+          ? {
+              revisionId: existing.revisionId,
+              generatedAt: existing.generatedAt,
+              keys: existing.keys,
+              ...(existing.mapDirectoryRevision ? { mapDirectoryRevision: existing.mapDirectoryRevision } : {}),
+              ...(existing.mapDirectoryAllRevision ? { mapDirectoryAllRevision: existing.mapDirectoryAllRevision } : {}),
+            }
           : (existing.previous ?? null);
     } catch {
       previous = null;
@@ -342,6 +373,8 @@ export function publishRevisionedArtifacts({
     generatedAt: built.generatedAt,
     publishedAt: now().toISOString(),
     keys: revKeys,
+    ...(built.mapDirectoryRevision ? { mapDirectoryRevision: built.mapDirectoryRevision } : {}),
+    ...(built.mapDirectoryAllRevision ? { mapDirectoryAllRevision: built.mapDirectoryAllRevision } : {}),
     previous,
   };
   const manifestFile = resolve(outDir, 'stations.manifest.json');

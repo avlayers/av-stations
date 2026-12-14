@@ -1,6 +1,11 @@
-import { LIVE_CATALOGUE_PROFILE, type StationCatalogueDocument } from '@stations/contracts';
+import {
+  LIVE_CATALOGUE_PROFILE,
+  type MapSnapshotScope,
+  type StationCatalogueDocument,
+} from '@stations/contracts';
 import {
   applyCorsHeaders,
+  buildMapDirectoryForCatalogue,
   createStationsApiHandler,
   parseCorsPolicy,
   type CorsPolicy,
@@ -12,6 +17,7 @@ import {
 import type { PublicCatalogueKind, PublicCatalogueObject } from './catalogue.ts';
 import { cachedResponse, cacheResponse, conditionalResponse, type EdgeResponseCache } from './cache.ts';
 import { withDeadline } from './deadline.ts';
+import { gzipBytes } from './snapshot.ts';
 
 export const API_BASE_PATH = '/api/stations';
 
@@ -25,6 +31,11 @@ export interface WorkerRouterDeps {
   readonly loadHydrated: (context?: StationRequestContext) => Promise<StationCatalogueDocument>;
   readonly getPublicObject: (
     kind: PublicCatalogueKind,
+    ifNoneMatch: string | null,
+    options?: { readonly forceRevalidate?: boolean },
+  ) => Promise<PublicCatalogueObject | null>;
+  readonly getMapSnapshot?: (
+    scope: MapSnapshotScope,
     ifNoneMatch: string | null,
   ) => Promise<PublicCatalogueObject | null>;
   readonly assetsFetch: (request: Request) => Promise<Response>;
@@ -47,9 +58,14 @@ const CONTENT_TYPES: Record<PublicCatalogueKind, string> = {
   geojson: 'application/geo+json; charset=utf-8',
   live: 'application/json; charset=utf-8',
   liveGeojson: 'application/geo+json; charset=utf-8',
+  mapDirectory: 'application/octet-stream',
+  mapDirectoryAll: 'application/octet-stream',
 };
 
 const CATALOGUE_CACHE_CONTROL = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=86400';
+const MAP_DIRECTORY_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800';
+const MAP_SNAPSHOT_CACHE_CONTROL = 'public, max-age=45, stale-while-revalidate=120';
+const MAP_SNAPSHOT_EDGE_TTL_SECONDS = 45;
 const RESPONSE_CACHE_VERSION = 'v2';
 const MAX_HISTORY_CACHE_SECONDS = 86_400;
 const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'cursor', 'country', 'vendor', 'category', 'place', 'landform', 'launch']);
@@ -60,6 +76,8 @@ const ROUTE_QUERY_PARAMS: Readonly<Record<string, ReadonlySet<string>>> = {
   [`${API_BASE_PATH}/history`]: new Set(['station', 'from', 'to', 'period']),
   [`${API_BASE_PATH}/live`]: new Set(['station']),
   [`${API_BASE_PATH}/climatology`]: new Set(['station']),
+  [`${API_BASE_PATH}/map-directory.bin`]: new Set(['scope', 'rev']),
+  [`${API_BASE_PATH}/map-snapshot.bin`]: new Set(['scope']),
 };
 
 function normalizePathname(pathname: string): string {
@@ -159,6 +177,81 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
 
     const sanitizedUrl = sanitizeApiUrl(url);
     const pathname = sanitizedUrl.pathname;
+
+    if (pathname === `${API_BASE_PATH}/map-directory.bin` || pathname === `${API_BASE_PATH}/map-snapshot.bin`) {
+      if (request.method === 'OPTIONS') {
+        return corsPreflightResponse(corsPolicy, requestOrigin);
+      }
+      if (request.method !== 'GET' && !isHead) {
+        return jsonErrorResponse(405, 'method not allowed', corsPolicy, requestOrigin, isHead);
+      }
+      const mapScope = parseMapScopeParam(sanitizedUrl);
+      if (mapScope === 'invalid') {
+        return jsonErrorResponse(400, 'invalid scope parameter (expected default or all)', corsPolicy, requestOrigin, isHead);
+      }
+      if (pathname === `${API_BASE_PATH}/map-directory.bin`) {
+        const revParam = parseMapRevisionParam(sanitizedUrl);
+        if (revParam === 'invalid') {
+          return jsonErrorResponse(400, 'invalid rev parameter (expected 64 lowercase hex characters)', corsPolicy, requestOrigin, isHead);
+        }
+        const reloadRequested = isCacheReloadRequest(request);
+        const cacheSuffix = revParam ? `${mapScope}/${revParam}` : mapScope;
+        const key = new Request(
+          new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/map-directory/${cacheSuffix}`, sanitizedUrl),
+        );
+        const hit =
+          catalogueSeconds > 0 && !reloadRequested
+            ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs)
+            : null;
+        if (hit && (!revParam || hit.headers.get('X-Station-Catalogue-Revision') === revParam)) {
+          return withCors(negotiateEncoding(conditionalResponse(hit, request), request), corsPolicy, requestOrigin);
+        }
+        if (hit) void hit.body?.cancel();
+        const response = await mapDirectoryResponse(
+          deps,
+          loadHydrated,
+          corsPolicy,
+          requestOrigin,
+          mapScope,
+          reloadRequested ? null : request.headers.get('If-None-Match'),
+          isHead,
+          context,
+          { forceRevalidate: reloadRequested, expectedRevision: revParam },
+        );
+        const returnedRevision = response.headers.get('X-Station-Catalogue-Revision');
+        // Only cache under `?rev=<hex>` when the returned directory actually
+        // matches `revParam`, preventing stale-directory poisoning during rollover
+        // and arbitrary `?rev=` cache churn.
+        const canCache =
+          !isHead &&
+          response.status === 200 &&
+          (!revParam || returnedRevision === revParam);
+        if (canCache) {
+          await store(key, response, catalogueSeconds, context);
+        }
+        return negotiateEncoding(response, request);
+      }
+
+      const key = new Request(
+        new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/map-snapshot/${mapScope}`, sanitizedUrl),
+      );
+      const hit = await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs);
+      if (hit) {
+        return withCors(negotiateEncoding(conditionalResponse(hit, request), request), corsPolicy, requestOrigin);
+      }
+      const response = await mapSnapshotResponse(
+        deps,
+        corsPolicy,
+        requestOrigin,
+        mapScope,
+        request.headers.get('If-None-Match'),
+        isHead,
+      );
+      if (!isHead && response.status === 200) {
+        await store(key, response, MAP_SNAPSHOT_EDGE_TTL_SECONDS, context);
+      }
+      return negotiateEncoding(response, request);
+    }
 
     if (request.method === 'GET' || isHead) {
       const kind = unfilteredCatalogueKind(sanitizedUrl);
@@ -392,4 +485,165 @@ async function publicCatalogueResponse(
     return new Response(null, init);
   }
   return new Response(object.body, init);
+}
+
+function parseMapScopeParam(url: URL): MapSnapshotScope | 'invalid' {
+  const raw = url.searchParams.get('scope');
+  if (raw === null || raw === 'default') return 'default';
+  if (raw === 'all') return 'all';
+  return 'invalid';
+}
+
+function parseMapRevisionParam(url: URL): string | null | 'invalid' {
+  const raw = url.searchParams.get('rev');
+  if (raw === null) return null;
+  const trimmed = raw.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(trimmed) ? trimmed : 'invalid';
+}
+
+function isCacheReloadRequest(request: Request): boolean {
+  const cc = request.headers.get('Cache-Control')?.toLowerCase() ?? '';
+  if (cc.includes('no-cache') || cc.includes('no-store') || /(?:^|[,\s])max-age=0(?:\s*,|\s*$)/.test(cc)) {
+    return true;
+  }
+  const pragma = request.headers.get('Pragma')?.toLowerCase() ?? '';
+  return pragma.includes('no-cache');
+}
+
+function corsPreflightResponse(corsPolicy: CorsPolicy, requestOrigin: string | null): Response {
+  const headers = new Headers({
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Cache-Control, Pragma, If-None-Match',
+    'Access-Control-Max-Age': '86400',
+  });
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  return new Response(null, { status: 204, headers });
+}
+
+function jsonErrorResponse(
+  status: number,
+  error: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  isHead: boolean,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
+  });
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  return new Response(isHead ? null : JSON.stringify({ error }), { status, headers });
+}
+
+async function binaryObjectResponse(
+  object: PublicCatalogueObject,
+  cacheControl: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  isHead: boolean,
+): Promise<Response> {
+  const headers = new Headers({
+    ETag: object.etag,
+    'Cache-Control': cacheControl,
+    'Access-Control-Expose-Headers': 'Age, ETag, X-Station-Catalogue-Revision',
+    Vary: 'Accept-Encoding',
+  });
+  if (object.customMetadata?.catalogueRevision) {
+    headers.set('X-Station-Catalogue-Revision', object.customMetadata.catalogueRevision);
+  }
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  if (object.contentEncoding) headers.set('Content-Encoding', object.contentEncoding);
+  if (object.body === null) return new Response(null, { status: 304, headers });
+  headers.set('Content-Type', 'application/octet-stream');
+  headers.set('Content-Length', String(object.size));
+  headers.set('X-Content-Type-Options', 'nosniff');
+  const init: ResponseInit = object.contentEncoding
+    ? { status: 200, headers, encodeBody: 'manual' }
+    : { status: 200, headers };
+  if (isHead) {
+    await object.body.cancel();
+    return new Response(null, init);
+  }
+  return new Response(object.body, init);
+}
+
+async function mapDirectoryResponse(
+  deps: WorkerRouterDeps,
+  loadHydrated: (context?: StationRequestContext) => Promise<StationCatalogueDocument>,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  mapScope: MapSnapshotScope,
+  ifNoneMatch: string | null,
+  isHead: boolean,
+  context: StationRequestContext,
+  options: { readonly forceRevalidate?: boolean; readonly expectedRevision?: string | null } = {},
+): Promise<Response> {
+  const kind: PublicCatalogueKind = mapScope === 'all' ? 'mapDirectoryAll' : 'mapDirectory';
+  let object = await deps.getPublicObject(
+    kind,
+    ifNoneMatch,
+    options.forceRevalidate ? { forceRevalidate: true } : undefined,
+  );
+  if (
+    object &&
+    options.expectedRevision &&
+    !options.forceRevalidate &&
+    object.customMetadata?.catalogueRevision !== options.expectedRevision
+  ) {
+    if (object.body) await object.body.cancel();
+    object = await deps.getPublicObject(kind, null, { forceRevalidate: true });
+  }
+  if (object) {
+    return binaryObjectResponse(object, MAP_DIRECTORY_CACHE_CONTROL, corsPolicy, requestOrigin, isHead);
+  }
+  // Rollout-safe fallback: if an older R2 manifest lacks prebuilt map-directory.bin.gz,
+  // build it on the fly from the hydrated catalogue and gzip with encodeBody: 'manual'.
+  let document: StationCatalogueDocument;
+  try {
+    document = await loadHydrated(context);
+  } catch {
+    return jsonErrorResponse(503, 'map directory not published', corsPolicy, requestOrigin, isHead);
+  }
+  const built = buildMapDirectoryForCatalogue(document, mapScope);
+  const etag = `"dir-${built.catalogueRevisionHex.slice(0, 16)}"`;
+  const compressed = await gzipBytes(built.bytes);
+  const matches = Boolean(
+    ifNoneMatch &&
+    ifNoneMatch.split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag),
+  );
+  const fallbackObject: PublicCatalogueObject = {
+    etag,
+    size: compressed.byteLength,
+    contentEncoding: 'gzip',
+    body: matches
+      ? null
+      : new Blob([compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength) as ArrayBuffer]).stream(),
+    customMetadata: { catalogueRevision: built.catalogueRevisionHex },
+  };
+  return binaryObjectResponse(fallbackObject, MAP_DIRECTORY_CACHE_CONTROL, corsPolicy, requestOrigin, isHead);
+}
+
+async function mapSnapshotResponse(
+  deps: WorkerRouterDeps,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  mapScope: MapSnapshotScope,
+  ifNoneMatch: string | null,
+  isHead: boolean,
+): Promise<Response> {
+  const object = deps.getMapSnapshot ? await deps.getMapSnapshot(mapScope, ifNoneMatch) : null;
+  if (!object) {
+    return jsonErrorResponse(
+      503,
+      'map snapshot not published',
+      corsPolicy,
+      requestOrigin,
+      isHead,
+      { 'Retry-After': '30' },
+    );
+  }
+  return binaryObjectResponse(object, MAP_SNAPSHOT_CACHE_CONTROL, corsPolicy, requestOrigin, isHead);
 }

@@ -8,6 +8,9 @@
   "observability": {
     "enabled": true
   },
+  "triggers": {
+    "crons": ["*/2 * * * *"]
+  },
   "assets": {
     "directory": "./web",
     "binding": "ASSETS",

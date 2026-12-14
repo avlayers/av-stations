@@ -1,4 +1,4 @@
-import { CATALOGUE_SCHEMA_VERSION, type StationCatalogueDocument } from '@stations/contracts';
+import { CATALOGUE_SCHEMA_VERSION, type MapSnapshotScope, type StationCatalogueDocument } from '@stations/contracts';
 import { withDeadline } from './deadline.ts';
 
 /**
@@ -10,6 +10,8 @@ import { withDeadline } from './deadline.ts';
  *   unfiltered `/catalogue` route so the Worker never materialises them.
  * - `live` / `liveGeojson`: the lean wind-only catalogue (JSON and GeoJSON),
  *   streamed pre-gzipped with `Content-Encoding: gzip`.
+ * - `mapDirectory` / `mapDirectoryAll`: compact columnar binary directories
+ *   for all-zoom map rendering, streamed pre-gzipped with `Content-Encoding: gzip`.
  */
 export function catalogueKeys(prefix: string) {
   return {
@@ -18,11 +20,17 @@ export function catalogueKeys(prefix: string) {
     geojson: `${prefix}.public.geojson`,
     live: `${prefix}.live.json.gz`,
     liveGeojson: `${prefix}.live.geojson.gz`,
+    mapDirectory: `${prefix}.map-directory.bin.gz`,
+    mapDirectoryAll: `${prefix}.map-directory-all.bin.gz`,
   } as const;
 }
 
 export function catalogueManifestKey(prefix: string): string {
   return `${prefix}.manifest.json`;
+}
+
+export function mapSnapshotKey(prefix: string, scope: MapSnapshotScope = 'default'): string {
+  return `${prefix}/snapshots/map-snapshot${scope === 'all' ? '-all' : ''}.bin.gz`;
 }
 
 export function revisionCatalogueKeys(prefix: string, revisionId: string) {
@@ -36,6 +44,8 @@ export function revisionCatalogueKeys(prefix: string, revisionId: string) {
     geojson: `${base}/stations.public.geojson`,
     live: `${base}/stations.live.json.gz`,
     liveGeojson: `${base}/stations.live.geojson.gz`,
+    mapDirectory: `${base}/stations.map-directory.bin.gz`,
+    mapDirectoryAll: `${base}/stations.map-directory-all.bin.gz`,
   } as const;
 }
 
@@ -45,12 +55,16 @@ export interface CatalogueRevisionKeys {
   readonly geojson: string;
   readonly live: string;
   readonly liveGeojson?: string;
+  readonly mapDirectory?: string;
+  readonly mapDirectoryAll?: string;
 }
 
 export interface CatalogueRevisionPointer {
   readonly revisionId: string;
   readonly generatedAt: string;
   readonly keys: CatalogueRevisionKeys;
+  readonly mapDirectoryRevision?: string;
+  readonly mapDirectoryAllRevision?: string;
 }
 
 export interface CatalogueManifest extends CatalogueRevisionPointer {
@@ -59,7 +73,13 @@ export interface CatalogueManifest extends CatalogueRevisionPointer {
   readonly previous?: CatalogueRevisionPointer | null;
 }
 
-export type PublicCatalogueKind = 'json' | 'geojson' | 'live' | 'liveGeojson';
+export type PublicCatalogueKind =
+  | 'json'
+  | 'geojson'
+  | 'live'
+  | 'liveGeojson'
+  | 'mapDirectory'
+  | 'mapDirectoryAll';
 
 /** Content coding a stored object carries, so the Worker can echo it. */
 function contentEncodingForKey(key: string): string | null {
@@ -70,6 +90,7 @@ function contentEncodingForKey(key: string): string | null {
 export interface StoredObject {
   readonly httpEtag: string;
   readonly size: number;
+  readonly customMetadata?: Readonly<Record<string, string>>;
 }
 
 export interface StoredObjectBody extends StoredObject {
@@ -82,6 +103,20 @@ export interface CatalogueObjectStore {
   get(key: string, options?: { readonly onlyIf?: Headers }): Promise<StoredObject | StoredObjectBody | null>;
 }
 
+export interface WritableSnapshotStore extends CatalogueObjectStore {
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | string,
+    options?: {
+      readonly httpMetadata?: {
+        readonly contentType?: string;
+        readonly contentEncoding?: string;
+      };
+      readonly customMetadata?: Record<string, string>;
+    },
+  ): Promise<unknown>;
+}
+
 export interface PublicCatalogueObject {
   /** Quoted HTTP entity tag of the stored object. */
   readonly etag: string;
@@ -90,6 +125,8 @@ export interface PublicCatalogueObject {
   readonly body: ReadableStream<Uint8Array> | null;
   /** Stored content coding, `gzip` for pre-compressed objects. */
   readonly contentEncoding: string | null;
+  /** Optional R2 custom metadata (e.g. `catalogueRevision`, `generatedAt`). */
+  readonly customMetadata?: Readonly<Record<string, string>>;
 }
 
 /** Reads a public catalogue object, honouring `If-None-Match` inside the store. */
@@ -108,6 +145,7 @@ export async function getPublicCatalogueObject(
     size: object.size,
     body: 'body' in object ? object.body : null,
     contentEncoding: contentEncodingForKey(key),
+    ...(object.customMetadata ? { customMetadata: object.customMetadata } : {}),
   };
 }
 
@@ -124,6 +162,8 @@ export interface HydratedCatalogueLoaderOptions {
 /** The request owns background work; a cached loader never retains its context. */
 export interface BackgroundTasks {
   readonly waitUntil?: (task: Promise<unknown>) => void;
+  /** When true, bypasses the in-memory revalidation interval and checks R2 immediately. */
+  readonly forceRevalidate?: boolean;
 }
 
 interface LoadedCatalogue {
@@ -219,6 +259,8 @@ export interface RevisionedCatalogueOptions {
 
 interface LoadedManifestKeys {
   readonly keys: CatalogueRevisionKeys;
+  readonly mapDirectoryRevision?: string;
+  readonly mapDirectoryAllRevision?: string;
   readonly etag: string | null;
   readonly checkedAt: number;
 }
@@ -238,7 +280,7 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
   const manifestKey = catalogueManifestKey(options.prefix);
   const legacyKeys: CatalogueRevisionKeys = catalogueKeys(options.prefix);
   let loaded: LoadedManifestKeys | null = null;
-  let pending: Promise<CatalogueRevisionKeys> | null = null;
+  let pending: Promise<LoadedManifestKeys> | null = null;
   let generation = 0;
   let appliedGeneration = 0;
 
@@ -263,17 +305,23 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
       return { keys: legacyKeys, etag: null, checkedAt: now() };
     }
     const manifest = parseCatalogueManifest(await object.text());
-    return { keys: manifest.keys, etag: object.httpEtag, checkedAt: now() };
+    return {
+      keys: manifest.keys,
+      ...(manifest.mapDirectoryRevision ? { mapDirectoryRevision: manifest.mapDirectoryRevision } : {}),
+      ...(manifest.mapDirectoryAllRevision ? { mapDirectoryAllRevision: manifest.mapDirectoryAllRevision } : {}),
+      etag: object.httpEtag,
+      checkedAt: now(),
+    };
   }
 
-  function beginKeys(): Promise<CatalogueRevisionKeys> {
+  function beginKeys(): Promise<LoadedManifestKeys> {
     const myGeneration = ++generation;
     const raw = refreshKeys().then(next => {
       if (myGeneration > appliedGeneration) {
         appliedGeneration = myGeneration;
         loaded = next;
       }
-      return loaded ? loaded.keys : next.keys;
+      return loaded ?? next;
     });
     raw.catch(() => {});
     const run = withDeadline(raw, timeoutMs, 'Catalogue manifest refresh timed out').catch((error: unknown) => {
@@ -282,7 +330,7 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
       if (!isTimeout && myGeneration > appliedGeneration) {
         loaded = { ...loaded, checkedAt: now() };
       }
-      return loaded.keys;
+      return loaded;
     });
     const tracked = run.finally(() => {
       if (pending === tracked) pending = null;
@@ -291,14 +339,20 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
     return tracked;
   }
 
-  function resolveKeys(context: BackgroundTasks = {}): Promise<CatalogueRevisionKeys> {
-    if (loaded && now() - loaded.checkedAt < revalidateMs) return Promise.resolve(loaded.keys);
+  function resolveState(context: BackgroundTasks = {}): Promise<LoadedManifestKeys> {
+    if (!context.forceRevalidate && loaded && now() - loaded.checkedAt < revalidateMs) {
+      return Promise.resolve(loaded);
+    }
     const current = pending ?? beginKeys();
-    if (context.waitUntil) {
+    if (!context.forceRevalidate && context.waitUntil) {
       context.waitUntil(current);
-      if (loaded) return Promise.resolve(loaded.keys);
+      if (loaded) return Promise.resolve(loaded);
     }
     return current;
+  }
+
+  function resolveKeys(context: BackgroundTasks = {}): Promise<CatalogueRevisionKeys> {
+    return resolveState(context).then(state => state.keys);
   }
 
   const loadHydrated = createHydratedCatalogueLoader({
@@ -314,10 +368,27 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
     ifNoneMatch: string | null,
     context?: BackgroundTasks,
   ): Promise<PublicCatalogueObject | null> {
-    const keys = await resolveKeys(context);
-    const key = keys[kind];
+    const state = await resolveState(context);
+    const key = state.keys[kind];
     if (!key) return null;
-    return getPublicCatalogueObject(options.store, key, ifNoneMatch);
+    const object = await getPublicCatalogueObject(options.store, key, ifNoneMatch);
+    if (!object) return null;
+    const manifestRevision =
+      kind === 'mapDirectory'
+        ? state.mapDirectoryRevision
+        : kind === 'mapDirectoryAll'
+          ? state.mapDirectoryAllRevision
+          : undefined;
+    if (manifestRevision && !object.customMetadata?.catalogueRevision) {
+      return {
+        ...object,
+        customMetadata: {
+          ...object.customMetadata,
+          catalogueRevision: manifestRevision,
+        },
+      };
+    }
+    return object;
   }
 
   return { resolveKeys, loadHydrated, getPublicObject };
@@ -344,8 +415,21 @@ export function parseCatalogueManifest(text: string): CatalogueManifest {
       throw new Error(`Catalogue manifest is missing key "${field}"`);
     }
   }
-  if (keys.liveGeojson !== undefined && (typeof keys.liveGeojson !== 'string' || !keys.liveGeojson)) {
-    throw new Error('Catalogue manifest has invalid key "liveGeojson"');
+  for (const optionalField of ['liveGeojson', 'mapDirectory', 'mapDirectoryAll'] as const) {
+    if (
+      keys[optionalField] !== undefined &&
+      (typeof keys[optionalField] !== 'string' || !keys[optionalField])
+    ) {
+      throw new Error(`Catalogue manifest has invalid key "${optionalField}"`);
+    }
+  }
+  for (const revisionField of ['mapDirectoryRevision', 'mapDirectoryAllRevision'] as const) {
+    if (
+      obj[revisionField] !== undefined &&
+      (typeof obj[revisionField] !== 'string' || !/^[0-9a-f]{64}$/i.test(obj[revisionField]))
+    ) {
+      throw new Error(`Catalogue manifest has invalid "${revisionField}"`);
+    }
   }
   return parsed as CatalogueManifest;
 }

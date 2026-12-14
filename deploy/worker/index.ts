@@ -9,10 +9,15 @@
  * `credentials.ts`. Operations are documented in `docs/deploy.md`.
  */
 import { createProviderFetch, memoryCache, workersCache, type FeedCache } from '@stations/providers';
-import { createRevisionedCatalogue } from './catalogue.ts';
+import {
+  createRevisionedCatalogue,
+  getPublicCatalogueObject,
+  mapSnapshotKey,
+} from './catalogue.ts';
 import { cacheConfigFromEnv, type CacheEnv } from './config.ts';
 import { credentialsFromEnv, type ProviderSecretEnv } from './credentials.ts';
 import { createWorkerRouter } from './router.ts';
+import { publishScheduledMapSnapshots } from './snapshot.ts';
 
 /** Generated `Env` covers bindings and vars; secrets are optional at runtime. */
 type WorkerEnv = Env & ProviderSecretEnv & CacheEnv;
@@ -50,20 +55,30 @@ function sharedObservationCache(): FeedCache {
 }
 
 let router: ReturnType<typeof createWorkerRouter> | null = null;
+let sharedCatalogue: ReturnType<typeof createRevisionedCatalogue> | null = null;
 
-/** Bindings are stable for the life of an isolate, so the router is built once. */
-function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
-  if (router) return router;
+function catalogueFor(env: WorkerEnv): ReturnType<typeof createRevisionedCatalogue> {
+  if (sharedCatalogue) return sharedCatalogue;
   const config = cacheConfigFromEnv(env);
-  const catalogue = createRevisionedCatalogue({
+  sharedCatalogue = createRevisionedCatalogue({
     store: env.CATALOGUE,
     prefix: env.CATALOGUE_PREFIX,
     revalidateMs: config.catalogueRevalidateMs,
     timeoutMs: config.catalogueTimeoutMs,
   });
+  return sharedCatalogue;
+}
+
+/** Bindings are stable for the life of an isolate, so the router is built once. */
+function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
+  if (router) return router;
+  const config = cacheConfigFromEnv(env);
+  const catalogue = catalogueFor(env);
   router = createWorkerRouter({
     loadHydrated: context => catalogue.loadHydrated(context),
-    getPublicObject: (kind, ifNoneMatch) => catalogue.getPublicObject(kind, ifNoneMatch),
+    getPublicObject: (kind, ifNoneMatch, options) => catalogue.getPublicObject(kind, ifNoneMatch, options),
+    getMapSnapshot: (scope, ifNoneMatch) =>
+      getPublicCatalogueObject(env.CATALOGUE, mapSnapshotKey(env.CATALOGUE_PREFIX, scope), ifNoneMatch),
     assetsFetch: request => env.ASSETS.fetch(request),
     credentials: credentialsFromEnv(env),
     corsOrigin: env.CORS_ORIGIN,
@@ -79,5 +94,17 @@ function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
 export default {
   fetch(request, env, ctx) {
     return routerFor(env)(request, { waitUntil: task => ctx.waitUntil(task) });
+  },
+  scheduled(_controller, env, ctx) {
+    const catalogue = catalogueFor(env);
+    ctx.waitUntil(
+      publishScheduledMapSnapshots({
+        loadHydrated: context => catalogue.loadHydrated(context),
+        store: env.CATALOGUE,
+        prefix: env.CATALOGUE_PREFIX,
+        credentials: credentialsFromEnv(env),
+        environment: { fetch: providerFetch, cache: observationCache },
+      }),
+    );
   },
 } satisfies ExportedHandler<WorkerEnv>;
