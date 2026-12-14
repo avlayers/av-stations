@@ -534,71 +534,161 @@ export function parseSynopticStationEntry(raw: unknown): SynopticParsedStation |
   return { station, reading };
 }
 
-export function parseSynopticLatestStations(text: string): SynopticParsedStation[] {
-  const data: unknown = JSON.parse(text);
-  const rows = isRecord(data) && Array.isArray(data.STATION) ? data.STATION : [];
-  const out: SynopticParsedStation[] = [];
-  for (const row of rows) {
-    const parsed = parseSynopticStationEntry(row);
-    if (parsed) out.push(parsed);
-  }
-  return out;
+export type SynopticQueryOutcome =
+  | 'ok'
+  | 'empty_valid'
+  | 'auth_denied'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'malformed';
+
+export interface SynopticQueryDiagnostic {
+  readonly outcome: SynopticQueryOutcome;
+  readonly httpStatus: number | null;
+  readonly summaryCode: number | null;
+  readonly endpoint: string;
+  readonly regionBatch: string;
+  readonly credentialLabel: string;
 }
 
-const inFlightSynopticAuth = new WeakMap<object, Map<string, Promise<string>>>();
+export interface SynopticClassifiedResponse {
+  readonly outcome: SynopticQueryOutcome;
+  readonly httpStatus: number;
+  readonly summaryCode: number | null;
+  readonly stations: SynopticParsedStation[];
+}
 
-export async function resolveSynopticToken(
-  tokenOrApiKey: string,
-  environment: ResolvedEnvironment,
-  authUrl = SYNOPTIC_AUTH_URL,
-): Promise<string> {
-  const trimmed = tokenOrApiKey.trim();
-  if (!trimmed) throw new Error('Synoptic token or API key is empty');
-  // Tokens are 32-char hex strings (or short test tokens); API keys are 40+ chars
-  if (trimmed.length <= 36) return trimmed;
+export interface SynopticSelectedToken {
+  readonly token: string;
+  readonly label: 'SYNOPTIC_TOKEN' | 'SYNOPTIC_CRAWL_TOKEN';
+}
 
-  const scope = await credentialCacheScope(trimmed);
-  const cacheKey = `synoptic/auth/${scope}`;
-  const cached = await environment.cache.get(cacheKey);
-  if (cached) {
-    const parsedCached: unknown = JSON.parse(cached);
-    const cachedToken =
-      isRecord(parsedCached) && typeof parsedCached.TOKEN === 'string'
-        ? parsedCached.TOKEN.trim()
-        : '';
-    if (cachedToken) return cachedToken;
+const SYNOPTIC_LATEST_ENDPOINT = '/v2/stations/latest';
+const SYNOPTIC_AUTH_MESSAGE_RE =
+  /invalid.*token|expired.*token|unauthorized|forbidden|access denied|permission denied|authentication|not authorized|token.*not.*valid|bad.*token|api.*key/i;
+const SYNOPTIC_RATE_LIMIT_MESSAGE_RE = /rate.?limit|too many requests|quota/i;
+
+function parseAllowlistedSummaryCode(summary: Record<string, unknown>): number | null {
+  const raw = summary.RESPONSE_CODE;
+  const num =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^-?\d+$/.test(raw.trim())
+        ? Number(raw.trim())
+        : NaN;
+  return Number.isInteger(num) ? num : null;
+}
+
+/**
+ * Classifies a Synoptic `/v2/stations/latest` HTTP response body without
+ * exposing raw URLs, tokens, or unvalidated upstream messages.
+ */
+export function classifySynopticResponse(
+  text: string,
+  httpStatus = 200,
+): SynopticClassifiedResponse {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { outcome: 'malformed', httpStatus, summaryCode: null, stations: [] };
+  }
+  if (!isRecord(data)) {
+    return { outcome: 'malformed', httpStatus, summaryCode: null, stations: [] };
   }
 
-  let envInFlight = inFlightSynopticAuth.get(environment.cache);
-  if (!envInFlight) {
-    envInFlight = new Map<string, Promise<string>>();
-    inFlightSynopticAuth.set(environment.cache, envInFlight);
-  }
-  const inflightKey = `${authUrl}|${scope}`;
-  const existing = envInFlight.get(inflightKey);
-  if (existing) return existing;
+  const summary = isRecord(data.SUMMARY) ? data.SUMMARY : null;
+  const summaryCode = summary ? parseAllowlistedSummaryCode(summary) : null;
+  const summaryMessage =
+    summary && typeof summary.RESPONSE_MESSAGE === 'string' ? summary.RESPONSE_MESSAGE : '';
 
-  const promise = (async () => {
-    try {
-      const url = new URL(authUrl);
-      url.searchParams.set('apikey', trimmed);
-      const text = await fetchUpstreamText(environment, {
-        url,
-        cacheKey,
-        cacheTtlSeconds: 3_600,
-        subject: 'Synoptic API key token exchange',
-      });
-      const parsed: unknown = JSON.parse(text);
-      const token = isRecord(parsed) && typeof parsed.TOKEN === 'string' ? parsed.TOKEN.trim() : '';
-      if (!token) throw new Error('Synoptic /v2/auth response did not contain a valid TOKEN');
-      return token;
-    } finally {
-      envInFlight.delete(inflightKey);
+  if (summaryCode !== null && summaryCode !== 1) {
+    if (summaryCode === 2) {
+      return { outcome: 'empty_valid', httpStatus, summaryCode, stations: [] };
     }
-  })();
+    if (
+      summaryCode === 401 ||
+      summaryCode === 403 ||
+      SYNOPTIC_AUTH_MESSAGE_RE.test(summaryMessage)
+    ) {
+      return { outcome: 'auth_denied', httpStatus, summaryCode, stations: [] };
+    }
+    if (summaryCode === 429 || SYNOPTIC_RATE_LIMIT_MESSAGE_RE.test(summaryMessage)) {
+      return { outcome: 'rate_limited', httpStatus, summaryCode, stations: [] };
+    }
+    return { outcome: 'upstream_error', httpStatus, summaryCode, stations: [] };
+  }
 
-  envInFlight.set(inflightKey, promise);
-  return promise;
+  if (!Array.isArray(data.STATION)) {
+    return { outcome: 'malformed', httpStatus, summaryCode, stations: [] };
+  }
+
+  const stations: SynopticParsedStation[] = [];
+  for (const row of data.STATION) {
+    const parsed = parseSynopticStationEntry(row);
+    if (parsed) stations.push(parsed);
+  }
+  return {
+    outcome: stations.length > 0 ? 'ok' : 'empty_valid',
+    httpStatus,
+    summaryCode,
+    stations,
+  };
+}
+
+/** Classifies a thrown fetch/upstream error from a Synoptic request. */
+export function classifySynopticError(error: unknown): {
+  readonly outcome: Exclude<SynopticQueryOutcome, 'ok' | 'empty_valid'>;
+  readonly httpStatus: number | null;
+} {
+  const message = error instanceof Error ? error.message : String(error);
+  const statusMatch = /\breturned (\d{3})\b/.exec(message);
+  const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
+  if (httpStatus === 401 || httpStatus === 403) {
+    return { outcome: 'auth_denied', httpStatus };
+  }
+  if (httpStatus === 429 || /rate limit/i.test(message)) {
+    return { outcome: 'rate_limited', httpStatus: httpStatus ?? 429 };
+  }
+  return { outcome: 'upstream_error', httpStatus };
+}
+
+export function parseSynopticLatestStations(text: string): SynopticParsedStation[] {
+  const classified = classifySynopticResponse(text, 200);
+  if (classified.outcome === 'ok') return classified.stations;
+  if (classified.outcome === 'empty_valid') return [];
+  return [];
+}
+
+/**
+ * Selects an explicit pre-provisioned Synoptic token for live reads or scheduled discovery.
+ * Never falls back to deprecated `synopticApiKey` or guesses credential type by length.
+ */
+export function selectSynopticToken(
+  credentials: ProviderCredentials | undefined,
+  purpose: 'live' | 'discovery' = 'live',
+): SynopticSelectedToken | null {
+  if (purpose === 'discovery') {
+    const crawlToken = credentials?.synopticCrawlToken?.trim();
+    if (crawlToken) return { token: crawlToken, label: 'SYNOPTIC_CRAWL_TOKEN' };
+  }
+  const liveToken = credentials?.synopticToken?.trim();
+  if (liveToken) return { token: liveToken, label: 'SYNOPTIC_TOKEN' };
+  return null;
+}
+
+/**
+ * Validates and returns a pre-provisioned Synoptic token without length guessing
+ * or runtime `/v2/auth` token minting.
+ */
+export async function resolveSynopticToken(
+  token: string,
+  _environment?: ResolvedEnvironment,
+  _authUrl = SYNOPTIC_AUTH_URL,
+): Promise<string> {
+  const trimmed = token.trim();
+  if (!trimmed) throw new Error('Synoptic token is empty');
+  return trimmed;
 }
 
 export const loadSynopticStation = defineStationAdapter<
@@ -606,12 +696,9 @@ export const loadSynopticStation = defineStationAdapter<
   StationAdapterOptions & { readonly synopticUrl?: string; readonly synopticAuthUrl?: string }
 >({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'Synoptic / MesoWest'),
-  load: async ({ station, token: rawTokenOrKey }, { environment, options }) => {
-    const token = await resolveSynopticToken(
-      rawTokenOrKey,
-      environment,
-      options.synopticAuthUrl,
-    );
+  load: async ({ station, token: rawToken }, { environment, options }) => {
+    const token = rawToken.trim();
+    if (!token) throw new Error('Synoptic token is empty');
     const url = new URL(options.synopticUrl ?? SYNOPTIC_LATEST_URL);
     url.searchParams.set('stid', station.nativeId);
     url.searchParams.set('units', 'metric');
@@ -619,7 +706,7 @@ export const loadSynopticStation = defineStationAdapter<
 
     const text = await fetchUpstreamText(environment, {
       url,
-      cacheKey: `synoptic/latest/${await credentialCacheScope(rawTokenOrKey)}/${station.nativeId}`,
+      cacheKey: `synoptic/latest/${await credentialCacheScope(token)}/${station.nativeId}`,
       cacheTtlSeconds: CACHE_TTL_SECONDS,
       subject: `Synoptic station ${station.nativeId}`,
     });
@@ -1291,7 +1378,7 @@ export const wundergroundProvider: StationNetworkProvider = {
   },
 };
 
-const SYNOPTIC_US_STATE_BATCHES: readonly string[] = [
+export const SYNOPTIC_US_STATE_BATCHES: readonly string[] = [
   'AK,WA,OR,ID,MT,WY,HI',
   'CA,NV,UT,AZ,NM,CO',
   'ND,SD,NE,KS,OK,TX,MN,IA,MO',
@@ -1306,17 +1393,31 @@ export const synopticProvider: StationNetworkProvider = {
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'synoptic');
     const batches: CatalogueStation[][] = [seeds];
-    const rawCred =
-      options.credentials?.synopticToken?.trim() ||
-      options.credentials?.synopticApiKey?.trim();
+    const selected = selectSynopticToken(options.credentials, 'discovery');
 
-    if (options.includeRemoteDiscovery !== false && rawCred) {
+    if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
-      const nowMs = environment.now().getTime();
-      const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
-      try {
-        const token = await resolveSynopticToken(rawCred, environment);
-        const scopeKey = await credentialCacheScope(rawCred);
+      if (!selected) {
+        if (options.credentials?.synopticApiKey?.trim()) {
+          const detail: SynopticQueryDiagnostic = {
+            outcome: 'auth_denied',
+            httpStatus: null,
+            summaryCode: null,
+            endpoint: SYNOPTIC_LATEST_ENDPOINT,
+            regionBatch: 'all',
+            credentialLabel: 'SYNOPTIC_API_KEY (deprecated)',
+          };
+          environment.logger({
+            level: 'error',
+            code: 'config_invalid',
+            message: 'Synoptic discovery requires pre-provisioned SYNOPTIC_CRAWL_TOKEN or SYNOPTIC_TOKEN; deprecated SYNOPTIC_API_KEY is not used',
+            detail,
+          });
+        }
+      } else {
+        const nowMs = environment.now().getTime();
+        const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
+        const scopeKey = await credentialCacheScope(selected.token);
         const queries: { key: string; param: [string, string] }[] = [];
         if (options.bounds) {
           const bbox = options.bounds.join(',');
@@ -1347,7 +1448,7 @@ export const synopticProvider: StationNetworkProvider = {
             url.searchParams.set('vars', 'wind_speed');
             url.searchParams.set('within', '43200');
             url.searchParams.set('units', 'metric');
-            url.searchParams.set('token', token);
+            url.searchParams.set('token', selected.token);
 
             const text = await fetchUpstreamText(environment, {
               url,
@@ -1357,18 +1458,50 @@ export const synopticProvider: StationNetworkProvider = {
               timeoutMs: 18_000,
               limitBytes: 24 * 1024 * 1024,
             });
-            const parsed = parseSynopticLatestStations(text).filter(
-              entry =>
-                entry.reading !== null &&
-                isRecentObservation(entry.reading.observedAt, nowMs),
-            );
-            batches.push(parsed.map(entry => entry.station));
-          } catch {
-            // Best-effort regional query
+            const classified = classifySynopticResponse(text, 200);
+            if (classified.outcome === 'ok') {
+              const recent = classified.stations.filter(
+                entry =>
+                  entry.reading !== null &&
+                  isRecentObservation(entry.reading.observedAt, nowMs),
+              );
+              batches.push(recent.map(entry => entry.station));
+            } else if (classified.outcome !== 'empty_valid') {
+              const detail: SynopticQueryDiagnostic = {
+                outcome: classified.outcome,
+                httpStatus: classified.httpStatus,
+                summaryCode: classified.summaryCode,
+                endpoint: SYNOPTIC_LATEST_ENDPOINT,
+                regionBatch: query.key,
+                credentialLabel: selected.label,
+              };
+              environment.logger({
+                level: classified.outcome === 'auth_denied' ? 'error' : 'warn',
+                code: 'upstream_failure',
+                message: `Synoptic discovery ${query.key}: ${classified.outcome}`,
+                detail,
+              });
+              if (classified.outcome === 'auth_denied') break;
+            }
+          } catch (error) {
+            const classified = classifySynopticError(error);
+            const detail: SynopticQueryDiagnostic = {
+              outcome: classified.outcome,
+              httpStatus: classified.httpStatus,
+              summaryCode: null,
+              endpoint: SYNOPTIC_LATEST_ENDPOINT,
+              regionBatch: query.key,
+              credentialLabel: selected.label,
+            };
+            environment.logger({
+              level: classified.outcome === 'auth_denied' ? 'error' : 'warn',
+              code: 'upstream_failure',
+              message: `Synoptic discovery ${query.key}: ${classified.outcome}`,
+              detail,
+            });
+            if (classified.outcome === 'auth_denied') break;
           }
         }
-      } catch {
-        // Fallback to seeds if token exchange fails
       }
     }
 
@@ -1378,11 +1511,10 @@ export const synopticProvider: StationNetworkProvider = {
     });
   },
   toStationConfig(station: CatalogueStation, credentials?: ProviderCredentials): StationConfigInput {
-    const token =
-      credentials?.synopticToken?.trim() || credentials?.synopticApiKey?.trim();
-    if (!token) return unconfiguredCustomStation(station, 'Synoptic / MesoWest');
+    const selected = selectSynopticToken(credentials, 'live');
+    if (!selected) return unconfiguredCustomStation(station, 'Synoptic / MesoWest');
     return customStationConfig(station, ({ environment, historyHours, mode }) =>
-      loadSynopticStation({ station, token }, { environment, historyHours, mode }),
+      loadSynopticStation({ station, token: selected.token }, { environment, historyHours, mode }),
     );
   },
 };

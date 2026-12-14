@@ -240,7 +240,16 @@ export const awcProvider: StationNetworkProvider = {
             subject: 'AWC regional METAR discovery', limitBytes: 2 * 1024 * 1024,
           });
           const parsed = parseAwcMetarList(text, (error, index) => {
-            logUpstreamFailure(environment, 'Skipped invalid AWC discovery entry', error, { index });
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: 'Skipped invalid AWC discovery entry',
+              detail: {
+                index,
+                kind: 'entry_skip',
+                error: error instanceof Error ? error.message : String(error),
+              },
+            });
           });
           batches.push(parsed.map(entry => entry.station));
           const raw: unknown = text.trim() ? JSON.parse(text) : [];

@@ -1,7 +1,7 @@
 import { fetchUpstreamText, resolveEnvironment } from './server.ts';
 import type { ServerEnvironment } from '@azohra/meteo.station/server';
 import type { CatalogueStation } from '@stations/contracts';
-import { resolveSynopticToken } from './cwop.ts';
+import { selectSynopticToken } from './cwop.ts';
 import { credentialCacheScope } from './freeflight-observations.ts';
 import { isRecord } from './observation-values.ts';
 import type { ProviderCredentials } from './types.ts';
@@ -65,20 +65,19 @@ export async function prewarmBatchFeedCache(
     );
   }
 
-  const rawSynopticCred =
-    credentials?.synopticToken?.trim() || credentials?.synopticApiKey?.trim();
-  if (synopticStations.length >= 2 && rawSynopticCred) {
+  const selectedSynoptic = selectSynopticToken(credentials, 'live');
+  if (synopticStations.length >= 2 && selectedSynoptic) {
     tasks.push(
       (async () => {
         try {
-          const scope = await credentialCacheScope(rawSynopticCred);
+          const token = selectedSynoptic.token;
+          const scope = await credentialCacheScope(token);
           const missingIds: string[] = [];
           await Promise.all(synopticStations.map(async s => {
             if (!await environment.cache.get(`synoptic/latest/${scope}/${s.nativeId}`)) missingIds.push(s.nativeId);
           }));
           missingIds.sort();
           if (missingIds.length < 2) return;
-          const token = await resolveSynopticToken(rawSynopticCred, environment);
           const url = new URL('https://api.synopticdata.com/v2/stations/latest');
           url.searchParams.set('stid', missingIds.join(','));
           url.searchParams.set('units', 'metric');

@@ -12,15 +12,22 @@
  *
  * Usage: node scripts/export-deploy-catalogue.mjs [--upload | --local] [--out <dir>] [--min-stations <n>]
  */
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { catalogueToGeoJson, toPublicStationCatalogue } from '@stations/contracts';
 import { toLiveCatalogueDocument } from '@stations/providers';
 import { catalogueKeys } from '../deploy/worker/catalogue.ts';
+import {
+  DEFAULT_MIN_LAUNCHES_INDEXED,
+  evaluatePublicationGates,
+  formatPublicationSummaryMarkdown,
+} from './publication-gates.mjs';
 import { loadExplorerCatalogue } from './serve-explorer.mjs';
+import { isMissingObject } from './sync-crawl-checkpoints.mjs';
 import { readWorkerConfig, root, wrangler } from './workspace.mjs';
 
 /** Above this the isolate's memory headroom shrinks; shard by region instead of raising it. */
@@ -134,12 +141,85 @@ function putObject(options) {
   if (result.status !== 0) throw new Error(`wrangler r2 object put failed for ${options.bucket}/${options.key}`);
 }
 
+function fetchDeployedPublicCatalogue({ bucket, key, log = console.log }) {
+  const dir = mkdtempSync(join(tmpdir(), 'stations-deployed-'));
+  const file = join(dir, 'stations.public.json');
+  try {
+    const result = wrangler(
+      ['r2', 'object', 'get', `${bucket}/${key}`, '--file', file, '--remote'],
+      { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' },
+    );
+    if (result.status !== 0) {
+      if (isMissingObject(`${result.stdout}\n${result.stderr}`)) {
+        log(`No deployed catalogue at ${bucket}/${key}; falling back to local baseline if provided`);
+        return null;
+      }
+      process.stderr.write(`${result.stdout ?? ''}${result.stderr ?? ''}`);
+      throw new Error(`wrangler r2 object get failed for ${bucket}/${key}`);
+    }
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function exportDeployCatalogue({
-  outDir = resolve(root, '.cache/stations-deploy'), mode = null, minStations = 1, log = console.log,
+  outDir = resolve(root, '.cache/stations-deploy'),
+  mode = null,
+  minStations = 1,
+  minLaunchesIndexed = null,
+  manifestPath = resolve(root, 'data/catalogue/manifest.json'),
+  baselinePath = null,
+  compareDeployed = false,
+  summaryFile = null,
+  reportFile = null,
+  githubOutput = process.env.GITHUB_OUTPUT ?? null,
+  log = console.log,
 } = {}) {
   const target = readWorkerConfig();
   const keys = catalogueKeys(target.prefix);
-  const built = buildDeployArtifacts(loadExplorerCatalogue({ full: true }), { minStations });
+  const catalogue = loadExplorerCatalogue({ full: true });
+  const manifest = manifestPath && existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, 'utf8'))
+    : null;
+
+  let baseline = null;
+  if (compareDeployed && mode === 'remote') {
+    baseline = fetchDeployedPublicCatalogue({ bucket: target.bucket, key: keys.json, log });
+  }
+  if (!baseline && baselinePath && existsSync(baselinePath)) {
+    baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  }
+
+  const gateReport = evaluatePublicationGates({
+    candidate: catalogue,
+    manifest,
+    baseline,
+    minStations,
+    minLaunchesIndexed,
+  });
+
+  if (summaryFile) {
+    mkdirSync(dirname(summaryFile), { recursive: true });
+    writeFileSync(summaryFile, formatPublicationSummaryMarkdown(gateReport), 'utf8');
+  }
+  if (reportFile) {
+    mkdirSync(dirname(reportFile), { recursive: true });
+    writeFileSync(reportFile, `${JSON.stringify(gateReport, null, 2)}\n`, 'utf8');
+  }
+  if (githubOutput) {
+    appendFileSync(
+      githubOutput,
+      `degraded=${gateReport.degraded ? 'true' : 'false'}\nblocked=${gateReport.ok ? 'false' : 'true'}\n`,
+      'utf8',
+    );
+  }
+
+  if (!gateReport.ok) {
+    throw new Error(`Publication gates blocked deploy:\n- ${gateReport.failures.join('\n- ')}`);
+  }
+
+  const built = buildDeployArtifacts(catalogue, { minStations });
   mkdirSync(outDir, { recursive: true, mode: 0o700 });
   log(`Catalogue ${built.generatedAt}: ${built.stations} stations, ${built.hydratedStations} with private locators, ${built.liveStations} in the lean catalogue`);
   const written = [];
@@ -163,7 +243,7 @@ export function exportDeployCatalogue({
       });
     }
   }
-  return { ...built, artifacts: written, target };
+  return { ...built, artifacts: written, target, gateReport };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -173,14 +253,33 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       local: { type: 'boolean', default: false },
       out: { type: 'string' },
       'min-stations': { type: 'string', default: '1' },
+      'min-launches': { type: 'string' },
+      'compare-deployed': { type: 'boolean', default: false },
+      baseline: { type: 'string' },
+      manifest: { type: 'string' },
+      'summary-file': { type: 'string' },
+      'report-file': { type: 'string' },
     },
   });
   if (values.upload && values.local) throw new Error('Choose one of --upload (remote R2) or --local (wrangler dev storage)');
   const minStations = Number(values['min-stations']);
   if (!Number.isInteger(minStations) || minStations < 1) throw new Error('--min-stations must be a positive integer');
+  let minLaunchesIndexed = null;
+  if (values['min-launches'] !== undefined) {
+    minLaunchesIndexed = Number(values['min-launches']);
+    if (!Number.isInteger(minLaunchesIndexed) || minLaunchesIndexed < 0) {
+      throw new Error(`--min-launches must be a non-negative integer (e.g. ${DEFAULT_MIN_LAUNCHES_INDEXED})`);
+    }
+  }
   exportDeployCatalogue({
     outDir: values.out ? resolve(values.out) : undefined,
     mode: values.upload ? 'remote' : values.local ? 'local' : null,
     minStations,
+    minLaunchesIndexed,
+    compareDeployed: values['compare-deployed'],
+    baselinePath: values.baseline ? resolve(values.baseline) : null,
+    manifestPath: values.manifest ? resolve(values.manifest) : undefined,
+    summaryFile: values['summary-file'] ? resolve(values['summary-file']) : null,
+    reportFile: values['report-file'] ? resolve(values['report-file']) : null,
   });
 }

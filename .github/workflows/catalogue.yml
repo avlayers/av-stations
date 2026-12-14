@@ -11,12 +11,21 @@ on:
   workflow_dispatch:
     inputs:
       resume:
-        description: Reuse the checkpoints stored in R2 instead of re-crawling every network (continues an interrupted run; nothing upstream is refreshed)
+        description: Reuse last-good checkpoints stored in R2 and retry only failed or missing vendors
         type: boolean
         default: false
+      run_id:
+        description: Optional failed/partial run ID whose checkpoints/runs/<run_id>.tar.gz snapshot should be restored
+        type: string
+        default: ""
+      carry_forward:
+        description: Carry forward explicitly dated last-good vendor partitions if an upstream network fails
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: catalogue
@@ -57,28 +66,124 @@ jobs:
           cache: pnpm
           cache-dependency-path: stations/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Record the committed catalogue size
-        run: echo "BASELINE_STATIONS=$(node -p 'require("./data/catalogue/manifest.json").totalStations')" >> "$GITHUB_ENV"
+      - name: Snapshot committed baseline catalogue
+        run: |
+          mkdir -p /tmp/baseline-catalogue /tmp/catalogue-diagnostics
+          cp data/catalogue/manifest.json /tmp/baseline-catalogue/manifest.json
+          cp data/catalogue/stations.json /tmp/baseline-catalogue/stations.json
+          echo "BASELINE_STATIONS=$(node -p 'require("./data/catalogue/manifest.json").totalStations')" >> "$GITHUB_ENV"
       - name: Restore crawl checkpoints from R2
-        run: node scripts/sync-crawl-checkpoints.mjs --restore
+        run: |
+          if [ -n "${{ inputs.run_id }}" ]; then
+            node scripts/sync-crawl-checkpoints.mjs --restore --run-id "${{ inputs.run_id }}"
+          else
+            node scripts/sync-crawl-checkpoints.mjs --restore
+          fi
       - name: Crawl upstream networks
-        run: pnpm catalogue:crawl --regions=US,CA,MX,AM,NZ ${{ inputs.resume == true && '--resume' || '' }}
+        id: crawl
+        run: >-
+          pnpm catalogue:crawl
+          --regions=US,CA,MX,AM,NZ
+          --require-launches
+          ${{ (github.event_name == 'schedule' || inputs.carry_forward == true) && '--carry-forward' || '' }}
+          ${{ inputs.resume == true && '--resume' || '' }}
         env:
           HOLFUY_API_KEY: ${{ secrets.HOLFUY_API_KEY }}
           TEMPEST_TOKEN: ${{ secrets.TEMPEST_TOKEN }}
           WU_API_KEY: ${{ secrets.WU_API_KEY }}
           SYNOPTIC_TOKEN: ${{ secrets.SYNOPTIC_TOKEN }}
-          SYNOPTIC_API_KEY: ${{ secrets.SYNOPTIC_API_KEY }}
+          SYNOPTIC_CRAWL_TOKEN: ${{ secrets.SYNOPTIC_CRAWL_TOKEN }}
           ECOWITT_APP_KEY: ${{ secrets.ECOWITT_APP_KEY }}
           ECOWITT_API_KEY: ${{ secrets.ECOWITT_API_KEY }}
           AMBIENT_API_KEY: ${{ secrets.AMBIENT_API_KEY }}
           AMBIENT_APP_KEY: ${{ secrets.AMBIENT_APP_KEY }}
-      # A crawl that lost more than a tenth of the committed catalogue is not
-      # published; production keeps serving the previous objects.
+      # Compares against deployed R2 catalogue (or committed baseline) per vendor,
+      # per region, per US state group, launchesIndexed >= 1200, and 10 km launch
+      # coverage before uploading anything to R2.
       - name: Export and upload catalogue objects
-        run: pnpm deploy:catalogue --upload --min-stations=$(( BASELINE_STATIONS * 9 / 10 ))
-      # Saved even after a failed or timed-out crawl so a `resume` run continues
-      # from the networks that completed.
-      - name: Upload refreshed checkpoints to R2
+        id: publish
+        run: >-
+          pnpm deploy:catalogue
+          --upload
+          --compare-deployed
+          --baseline /tmp/baseline-catalogue/stations.json
+          --min-launches 1200
+          --min-stations=$(( BASELINE_STATIONS * 9 / 10 ))
+          --summary-file /tmp/catalogue-diagnostics/summary.md
+          --report-file /tmp/catalogue-diagnostics/report.json
+      - name: Write step summary and collect diagnostics
         if: always()
+        run: |
+          mkdir -p /tmp/catalogue-diagnostics
+          if [ -f data/catalogue/manifest.json ]; then
+            cp data/catalogue/manifest.json /tmp/catalogue-diagnostics/manifest.json
+          fi
+          if [ -f /tmp/catalogue-diagnostics/summary.md ]; then
+            cat /tmp/catalogue-diagnostics/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## Catalogue Crawl Summary"
+              echo ""
+              echo "**Status:** FAILED BEFORE PUBLICATION GATES"
+              echo "**Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload catalogue manifest and diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-diagnostics-${{ github.run_id }}
+          path: /tmp/catalogue-diagnostics
+          retention-days: 30
+          if-no-files-found: ignore
+      # Only overwrite last-good checkpoints when crawl and publication gates
+      # succeed cleanly with zero degraded/carried-forward partitions.
+      - name: Upload last-good checkpoints to R2
+        if: success() && steps.publish.outputs.degraded != 'true'
         run: node scripts/sync-crawl-checkpoints.mjs --upload
+      # Failed, blocked, or degraded runs upload to a run-scoped snapshot so
+      # checkpoints/stations-crawl.tar.gz is never overwritten; cancelled runs
+      # upload nothing.
+      - name: Upload run-scoped checkpoints to R2
+        if: failure() || (success() && steps.publish.outputs.degraded == 'true')
+        run: node scripts/sync-crawl-checkpoints.mjs --upload --run-id "${{ github.run_id }}"
+      - name: Open or update alert issue on scheduled failure or degradation
+        if: github.event_name == 'schedule' && (failure() || steps.publish.outputs.degraded == 'true')
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const summaryPath = '/tmp/catalogue-diagnostics/summary.md';
+            const summary = fs.existsSync(summaryPath)
+              ? fs.readFileSync(summaryPath, 'utf8')
+              : 'Scheduled catalogue crawl failed before generating publication summary.';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const title = '[catalogue] Scheduled crawl failed or carried forward degraded partition';
+            const body = [
+              `Scheduled catalogue workflow run: ${runUrl}`,
+              '',
+              summary.slice(0, 60000),
+            ].join('\n');
+
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = issues.data.find(issue => issue.title === title && !issue.pull_request);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }

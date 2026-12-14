@@ -6,7 +6,6 @@ import {
   type Reading,
 } from '@azohra/meteo.station';
 import {
-  logUpstreamFailure,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
@@ -220,7 +219,16 @@ export const openWindMapProvider: StationNetworkProvider = {
       });
       const nowMs = environment.now().getTime();
       const discovered = parseOpenWindMapArchive(text, (error, index) => {
-        logUpstreamFailure(environment, 'Skipped invalid OpenWindMap discovery entry', error, { index });
+        environment.logger({
+          level: 'warn',
+          code: 'upstream_failure',
+          message: 'Skipped invalid OpenWindMap discovery entry',
+          detail: {
+            index,
+            kind: 'entry_skip',
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
       })
         .filter(entry => isRecentObservation(entry.reading.observedAt, nowMs))
         .map(entry => entry.station);

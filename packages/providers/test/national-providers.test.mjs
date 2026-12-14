@@ -9,7 +9,8 @@ import {
   parseNdbcLatestObs, parseNdbcRealtime2, parseNwsLatestObservation,
   parseNwsStationsCollection, parseOgimetSynopBatch, parseOgimetSynopLine, parseRawsFeature, parseSnotelDataResponse,
   parseSnotelStationsList, parseSynopticLatest, parseSynopticStationEntry, parseWindyPwsResponse,
-  parseWuNearLocations, parseWuPwsCurrent, resolveSynopticToken, synopticProvider, wundergroundProvider, ambientProvider,
+  parseWuNearLocations, parseWuPwsCurrent, resolveSynopticToken, selectSynopticToken,
+  classifySynopticError, classifySynopticResponse, synopticProvider, wundergroundProvider, ambientProvider,
 } from '../dist/index.js';
 
 const time = '2026-10-26T18:00:00Z';
@@ -346,10 +347,102 @@ test('Synoptic API keys exchange via /v2/auth and Synoptic/WU discovery parsers 
     };
   }, requests);
 
-  const longApiKey = 'KuO1KE6W3255d1f4n3Bc5KiLCus57tSXa1DcKnggu4';
-  const token = await resolveSynopticToken(longApiKey, env);
-  assert.equal(token, 'exchanged-32-char-synoptic-token');
-  assert.equal(requests.length, 1);
+  // Pre-provisioned tokens are returned directly regardless of length with zero /v2/auth calls.
+  const longPreProvisionedToken = 'KuO1KE6W3255d1f4n3Bc5KiLCus57tSXa1DcKnggu4';
+  const token = await resolveSynopticToken(` ${longPreProvisionedToken} `, env);
+  assert.equal(token, longPreProvisionedToken);
+  assert.equal(requests.length, 0);
+
+  assert.deepEqual(
+    selectSynopticToken({ synopticToken: 'live-tok', synopticCrawlToken: 'crawl-tok' }, 'discovery'),
+    { token: 'crawl-tok', label: 'SYNOPTIC_CRAWL_TOKEN' },
+  );
+  assert.deepEqual(
+    selectSynopticToken({ synopticToken: 'live-tok', synopticCrawlToken: 'crawl-tok' }, 'live'),
+    { token: 'live-tok', label: 'SYNOPTIC_TOKEN' },
+  );
+  assert.deepEqual(
+    selectSynopticToken({ synopticToken: 'live-tok' }, 'discovery'),
+    { token: 'live-tok', label: 'SYNOPTIC_TOKEN' },
+  );
+  assert.equal(selectSynopticToken({ synopticApiKey: 'deprecated-key-only' }, 'live'), null);
+  assert.equal(selectSynopticToken({ synopticApiKey: 'deprecated-key-only' }, 'discovery'), null);
+
+  assert.equal(
+    classifySynopticResponse(JSON.stringify({ SUMMARY: { RESPONSE_CODE: 2, RESPONSE_MESSAGE: 'Zero results' }, STATION: [] })).outcome,
+    'empty_valid',
+  );
+  assert.equal(
+    classifySynopticResponse(JSON.stringify({ SUMMARY: { RESPONSE_CODE: 403, RESPONSE_MESSAGE: 'Forbidden' } })).outcome,
+    'auth_denied',
+  );
+  assert.equal(
+    classifySynopticResponse(JSON.stringify({ SUMMARY: { RESPONSE_CODE: 200, RESPONSE_MESSAGE: 'Invalid token supplied' } })).outcome,
+    'auth_denied',
+  );
+  assert.equal(
+    classifySynopticResponse(JSON.stringify({ SUMMARY: { RESPONSE_CODE: 429, RESPONSE_MESSAGE: 'Rate limit exceeded' } })).outcome,
+    'rate_limited',
+  );
+  assert.equal(
+    classifySynopticResponse(JSON.stringify({ SUMMARY: { RESPONSE_CODE: 500, RESPONSE_MESSAGE: 'Internal error' } })).outcome,
+    'upstream_error',
+  );
+  assert.equal(classifySynopticResponse('not-json').outcome, 'malformed');
+  assert.deepEqual(classifySynopticError(new Error('Synoptic discovery us-batch-0 returned 403')), {
+    outcome: 'auth_denied',
+    httpStatus: 403,
+  });
+  assert.deepEqual(classifySynopticError(new Error('Synoptic discovery us-batch-0 is rate limiting requests')), {
+    outcome: 'rate_limited',
+    httpStatus: 429,
+  });
+
+  // HTTP 403 and HTTP 200 summary-denial emit safe auth_denied diagnostics without leaking tokens or URLs.
+  const secretToken = 'SUPER_SECRET_SYNOPTIC_TOKEN_XYZ';
+  for (const scenario of ['http_403', 'summary_denial']) {
+    const logs = [];
+    const seenUrls = [];
+    const diagEnv = {
+      now: () => new Date(now),
+      cache: memoryCache(),
+      logger: event => logs.push(event),
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async input => {
+          seenUrls.push(String(input));
+          if (scenario === 'http_403') {
+            return new Response('Forbidden', { status: 403 });
+          }
+          return new Response(
+            JSON.stringify({
+              SUMMARY: { RESPONSE_CODE: 401, RESPONSE_MESSAGE: 'Invalid token' },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      }),
+    };
+    const found = await synopticProvider.discover({
+      regions: ['US'],
+      credentials: { synopticCrawlToken: secretToken },
+      environment: diagEnv,
+    });
+    assert.deepEqual(found, []);
+    // Short-circuits after first denied batch instead of hammering all 6 US batches.
+    assert.equal(seenUrls.length, 1);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].level, 'error');
+    assert.equal(logs[0].detail.outcome, 'auth_denied');
+    assert.equal(logs[0].detail.httpStatus, scenario === 'http_403' ? 403 : 200);
+    assert.equal(logs[0].detail.summaryCode, scenario === 'http_403' ? null : 401);
+    assert.equal(logs[0].detail.endpoint, '/v2/stations/latest');
+    assert.equal(logs[0].detail.regionBatch, 'us-batch-0');
+    assert.equal(logs[0].detail.credentialLabel, 'SYNOPTIC_CRAWL_TOKEN');
+    assert.equal(JSON.stringify(logs).includes(secretToken), false);
+    assert.equal(JSON.stringify(logs).includes('api.synopticdata.com'), false);
+  }
 
   const parsedSyn = parseSynopticStationEntry({
     STID: 'EW4821',
