@@ -16,6 +16,7 @@ import {
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -144,7 +145,7 @@ export function parseClimateNetDeviceList(text: string): CatalogueStation[] {
       (typeof row.region === 'string' && row.region.trim()) ||
       null;
     const alt = finiteNumber(row.altitude ?? row.elevation);
-    const elevationM = alt !== null ? Math.round(alt) : null;
+    const elevationM = alt !== null ? plausibleElevationM(Math.round(alt)) : null;
     const country = inferRegionCode({ latitude, longitude }, 'AM');
 
     stations.push({

@@ -19,6 +19,7 @@ import {
   parseZephyrStations,
   toStationConfig,
 } from '../dist/index.js';
+import { parseClimateNetDeviceList } from '../dist/armenia.js';
 
 const seattle = INITIAL_SEED_STATIONS.find(station => station.uid === 'awc:KSEA');
 const yerevan = INITIAL_SEED_STATIONS.find(station => station.uid === 'awc:UDYZ');
@@ -440,6 +441,30 @@ test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elev
   );
   assert.equal(zephyrStations.find(s => s.nativeId === 'z-bad')?.elevationM, null);
   assert.equal(zephyrStations.find(s => s.nativeId === 'z-good')?.elevationM, 420);
+
+  // ClimateNet bounds out-of-range altitudes to null instead of failing schema validation
+  const climateNetStations = parseClimateNetDeviceList(
+    JSON.stringify([
+      {
+        generated_id: 'cn-bad',
+        location_en: 'Bad Alt',
+        region_en: 'Kotayk',
+        latitude: 40.3,
+        longitude: 44.7,
+        altitude: 99999,
+      },
+      {
+        generated_id: 'cn-good',
+        location_en: 'Maralik',
+        region_en: 'Shirak',
+        latitude: 40.57,
+        longitude: 43.87,
+        altitude: 1689,
+      },
+    ]),
+  );
+  assert.equal(climateNetStations.find(s => s.nativeId === 'cn-bad')?.elevationM, null);
+  assert.equal(climateNetStations.find(s => s.nativeId === 'cn-good')?.elevationM, 1689);
 
   // Synoptic FLT_MAX sentinel -> null, Null Island -> dropped, top-level UNITS respected
   const synClassified = classifySynopticResponse(
