@@ -40,9 +40,6 @@ jobs:
     defaults:
       run:
         working-directory: stations
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       # scripts/crawl-na.mjs reads launches from ../windgrams and ../flyingsites,
       # so the three public repositories are checked out side by side.
@@ -76,6 +73,9 @@ jobs:
           cp data/catalogue/stations.json /tmp/baseline-catalogue/stations.json
           echo "BASELINE_STATIONS=$(node -p 'require("./data/catalogue/manifest.json").totalStations')" >> "$GITHUB_ENV"
       - name: Restore crawl checkpoints from R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -n "${{ inputs.run_id }}" ]; then
             node scripts/sync-crawl-checkpoints.mjs --restore --run-id "${{ inputs.run_id }}"
@@ -106,6 +106,9 @@ jobs:
       # coverage before uploading anything to R2.
       - name: Export and upload catalogue objects
         id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: >-
           pnpm deploy:catalogue
           --upload
@@ -144,12 +147,18 @@ jobs:
       # succeed cleanly with zero degraded/carried-forward partitions.
       - name: Upload last-good checkpoints to R2
         if: success() && steps.publish.outputs.degraded != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/sync-crawl-checkpoints.mjs --upload
       # Failed, blocked, or degraded runs upload to a run-scoped snapshot so
       # checkpoints/stations-crawl.tar.gz is never overwritten; cancelled runs
       # upload nothing.
       - name: Upload run-scoped checkpoints to R2
         if: failure() || (success() && steps.publish.outputs.degraded == 'true')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/sync-crawl-checkpoints.mjs --upload --run-id "${{ github.run_id }}"
       - name: Open or update alert issue on scheduled failure or degradation
         if: github.event_name == 'schedule' && (failure() || steps.publish.outputs.degraded == 'true')

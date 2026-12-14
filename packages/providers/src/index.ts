@@ -370,6 +370,13 @@ export {
 } from './handler.ts';
 
 export {
+  appendVaryHeader,
+  applyCorsHeaders,
+  parseCorsPolicy,
+  type CorsPolicy,
+} from './cors.ts';
+
+export {
   prewarmBatchFeedCache,
   type BatchPreloadOptions,
   type BatchPreloadResult,
