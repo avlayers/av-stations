@@ -12,7 +12,7 @@ the history. Shipped behaviour lives in [toolkit](toolkit.md),
 ## Now
 
 - **API caching, rate limiting & workflow security** (`packages/providers`,
-  `worker/`, `.github/workflows/`,
+  `deploy/worker/`, `.github/workflows/`,
   [#18](https://github.com/avlayers/av-stations/issues/18)): cache and
   rate-limit `/api/stations/live`, `/api/stations/history`, and
   `/api/stations/climatology`, add a multi-origin CORS allowlist, step-scope
@@ -26,7 +26,7 @@ the history. Shipped behaviour lives in [toolkit](toolkit.md),
 
 ## Next
 
-- **Edge-cached all-zoom map snapshot** (`worker/`, `packages/providers`,
+- **Edge-cached all-zoom map snapshot** (`deploy/worker/`, `packages/providers`,
   [#19](https://github.com/avlayers/av-stations/issues/19)): serve an
   edge-cached map snapshot for continental-to-launch zoom levels so Windmark
   can render live station icons without per-viewport upstream fan-out (feeds
