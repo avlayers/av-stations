@@ -11,18 +11,7 @@ the history. Shipped behaviour lives in [toolkit](toolkit.md),
 
 ## Now
 
-- **API caching, rate limiting & workflow security** (`packages/providers`,
-  `deploy/worker/`, `.github/workflows/`,
-  [#18](https://github.com/avlayers/av-stations/issues/18)): cache and
-  rate-limit `/api/stations/live`, `/api/stations/history`, and
-  `/api/stations/climatology`, add a multi-origin CORS allowlist, step-scope
-  workflow secrets, and fix `catalogue.yml` (follows PR
-  [#16](https://github.com/avlayers/av-stations/pull/16); gates custom-domain
-  wiring into `av-layers` [#299](https://github.com/avlayers/av-layers/issues/299)).
-- **Monotonic client live-poll guard** (`web/xct.ts`, `web/app.ts`,
-  [#45](https://github.com/avlayers/av-stations/issues/45)): guard browser live
-  polls so older Worker isolate responses cannot overwrite newer station
-  readings.
+No `P0:launch-blocker` or `P1:pre-launch` issues are open.
 
 ## Next
 
