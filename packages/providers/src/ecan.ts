@@ -1,5 +1,5 @@
 import { kmhToMps, plausibleWindMps } from '@azohra/meteo.core';
-import { type Reading } from '@azohra/meteo.station';
+import { isCalm, type Reading } from '@azohra/meteo.station';
 import {
   fetchUpstreamText,
   logUpstreamFailure,
@@ -28,6 +28,7 @@ import {
   finiteNumber,
   isRecentObservation,
   isRecord,
+  isWindSentinel,
   optionalWindMps,
   windDirection,
 } from './observation-values.ts';
@@ -95,8 +96,8 @@ export function parseEcanWindFeatures(text: string, nowMs: number): CatalogueSta
 
 /**
  * Parse a single ECan feature observation.
- * Prefer `windspeed_kph` / `windmax` as km/h when present; otherwise treat
- * `windspeed` / `windmax` as m/s (field names from the live ArcGIS layer).
+ * `windspeed_kph` / `windmax_kph` are km/h; `windspeed` / `windmax` (`Max_Wind_Speed`)
+ * are m/s in the live ArcGIS layer.
  */
 export function parseEcanObservation(text: string, stationName: string): Reading {
   const data: unknown = JSON.parse(text);
@@ -119,18 +120,26 @@ export function parseEcanObservation(text: string, stationName: string): Reading
       ? optionalWindMps(kmhToMps(speedKmh))
       : optionalWindMps(finiteNumber(attrs.windspeed));
   if (avgMps === null) throw new Error('ECan observation missing wind speed');
-  const gustRaw = finiteNumber(attrs.windmax);
-  const gustMps =
-    gustRaw === null
-      ? null
-      : speedKmh !== null
-        ? optionalWindMps(kmhToMps(gustRaw))
-        : optionalWindMps(gustRaw);
+  const windAvgMps = plausibleWindMps(avgMps, 'ECan');
+
+  const gustKmh = finiteNumber(attrs.windmax_kph);
+  const gustRawMps = finiteNumber(attrs.windmax);
+  const candidateGustMps =
+    gustKmh !== null
+      ? isWindSentinel(gustKmh)
+        ? null
+        : optionalWindMps(kmhToMps(gustKmh))
+      : gustRawMps === null || isWindSentinel(gustRawMps)
+        ? null
+        : optionalWindMps(gustRawMps);
+  const windGustMps =
+    candidateGustMps !== null && candidateGustMps >= windAvgMps ? candidateGustMps : null;
+  const dirDeg = finiteNumber(attrs.winddirection);
   return {
     observedAt: new Date(dateMs).toISOString(),
-    windAvgMps: plausibleWindMps(avgMps, 'ECan'),
-    windDirectionDeg: windDirection(finiteNumber(attrs.winddirection) ?? Number.NaN),
-    windGustMps: gustMps === null ? null : plausibleWindMps(gustMps, 'ECan'),
+    windAvgMps,
+    windDirectionDeg: isCalm(windAvgMps) || dirDeg === null ? null : windDirection(dirDeg),
+    windGustMps,
     windLullMps: null,
     temperatureC: null,
     windChillC: null,

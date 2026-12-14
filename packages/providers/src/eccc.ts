@@ -147,7 +147,61 @@ function swobWind(props: Record<string, unknown>, keys: readonly string[]): numb
   return null;
 }
 
-const SWOB_AVERAGE_KEYS = ['avg_wnd_spd_10m_pst10mts', 'avg_wnd_spd_10m_pst2mts', 'avg_wnd_spd_10m_pst1mt', 'avg_wnd_spd_10m_pst1hr', 'avg_wnd_spd_pst10mts', 'wnd_spd'];
+interface SwobWindWindow {
+  readonly speedKeys: readonly string[];
+  readonly dirKeys: readonly string[];
+  readonly gustKeys: readonly string[];
+}
+
+const SWOB_WIND_WINDOWS: readonly SwobWindWindow[] = [
+  {
+    speedKeys: ['avg_wnd_spd_10m_pst10mts', 'avg_wnd_spd_pst10mts'],
+    dirKeys: ['avg_wnd_dir_10m_pst10mts', 'avg_wnd_dir_pst10mts'],
+    gustKeys: ['max_wnd_spd_10m_pst10mts', 'max_wnd_spd_pst10mts'],
+  },
+  {
+    speedKeys: ['avg_wnd_spd_10m_pst2mts', 'avg_wnd_spd_pst2mts'],
+    dirKeys: ['avg_wnd_dir_10m_pst2mts', 'avg_wnd_dir_pst2mts'],
+    gustKeys: ['max_wnd_spd_10m_pst2mts', 'max_wnd_spd_pst2mts'],
+  },
+  {
+    speedKeys: ['avg_wnd_spd_10m_pst1mt', 'avg_wnd_spd_pst1mt'],
+    dirKeys: ['avg_wnd_dir_10m_pst1mt', 'avg_wnd_dir_pst1mt'],
+    gustKeys: ['max_wnd_spd_10m_pst1mt', 'max_wnd_spd_pst1mt'],
+  },
+  {
+    speedKeys: ['avg_wnd_spd_10m_pst1hr', 'avg_wnd_spd_pst1hr'],
+    dirKeys: ['avg_wnd_dir_10m_pst1hr', 'avg_wnd_dir_pst1hr'],
+    gustKeys: ['max_wnd_spd_10m_pst1hr', 'max_wnd_spd_pst1hr'],
+  },
+  {
+    speedKeys: ['wnd_spd'],
+    dirKeys: ['wnd_dir'],
+    gustKeys: [],
+  },
+];
+
+const SWOB_AVERAGE_KEYS = SWOB_WIND_WINDOWS.flatMap(window => window.speedKeys);
+
+function selectSwobWindWindow(
+  props: Record<string, unknown>,
+): { windAvgMps: number; windGustMps: number | null; dirDeg: number | null } | null {
+  for (const window of SWOB_WIND_WINDOWS) {
+    const windAvgMps = swobWind(props, window.speedKeys);
+    if (windAvgMps === null) continue;
+    let dirDeg: number | null = null;
+    for (const key of window.dirKeys) {
+      const candidate = finiteNumber(props[key]);
+      if (candidate !== null) {
+        dirDeg = candidate;
+        break;
+      }
+    }
+    const windGustMps = window.gustKeys.length > 0 ? swobWind(props, window.gustKeys) : null;
+    return { windAvgMps, windGustMps, dirDeg };
+  }
+  return null;
+}
 
 export function parseEcccSwobRealtime(text: string, expectedStationId?: string): Reading {
   const data: unknown = JSON.parse(text);
@@ -184,15 +238,11 @@ export function parseEcccSwobRealtime(text: string, expectedStationId?: string):
     throw new Error('ECCC swob-realtime features had no valid date_tm-value');
   }
 
-  const windAvgMps = swobWind(newestProps, SWOB_AVERAGE_KEYS)!;
-  const windGustMps = swobWind(newestProps, ['max_wnd_spd_10m_pst10mts', 'max_wnd_spd_10m_pst1mt', 'max_wnd_spd_10m_pst1hr', 'max_wnd_spd_pst1hr']);
-
-  const dirDeg =
-    finiteNumber(newestProps.avg_wnd_dir_10m_pst10mts) ??
-    finiteNumber(newestProps.avg_wnd_dir_10m_pst2mts) ??
-    finiteNumber(newestProps.avg_wnd_dir_10m_pst1mt) ??
-    finiteNumber(newestProps.avg_wnd_dir_10m_pst1hr) ??
-    finiteNumber(newestProps.wnd_dir);
+  const selectedWind = selectSwobWindWindow(newestProps);
+  if (!selectedWind) {
+    throw new Error('ECCC swob-realtime feature is missing sustained wind speed');
+  }
+  const { windAvgMps, windGustMps, dirDeg } = selectedWind;
 
   const temperatureC =
     finiteNumber(newestProps.air_temp) ??

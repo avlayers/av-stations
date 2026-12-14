@@ -46,7 +46,8 @@ test('widget and WeatherLink parsers reject undated data and retain old source t
     '2020-01-01T00:00:00.000Z');
   assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: '2026-02-30T00:00:00Z' })), /timestamp/);
   assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, su: 'unknown' })), /unit/);
-  assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, gust: 10000 })), /wind speed/);
+  assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, speed: 10000 })), /wind speed/);
+  assert.equal(parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, gust: 10000 })).reading.windGustMps, null);
 });
 
 test('Holfuy parses UTC timestamps independently of host timezone', () => {

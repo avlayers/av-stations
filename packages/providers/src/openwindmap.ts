@@ -35,6 +35,8 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 import {
   isRecentObservation,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   strictNumber as finiteNumber,
   windDirection,
 } from './observation-values.ts';
@@ -132,8 +134,10 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
     windAvgMps,
     windDirectionDeg:
       isCalm(windAvgMps) ? null : windDirection(headingDeg),
-    windGustMps: maxKmh === null ? null : plausibleWindMps(kmhToMps(maxKmh), 'OpenWindMap'),
-    windLullMps: minKmh === null ? null : plausibleWindMps(kmhToMps(minKmh), 'OpenWindMap'),
+    windGustMps:
+      maxKmh === null || isWindSentinel(maxKmh) ? null : optionalWindMps(kmhToMps(maxKmh)),
+    windLullMps:
+      minKmh === null || isWindSentinel(minKmh) ? null : optionalWindMps(kmhToMps(minKmh)),
     temperatureC: null,
     windChillC: null,
     conditions,
