@@ -719,3 +719,13 @@ test('createStationsApiHandler serves spatial /catalogue slices and live /feed i
   assert.equal(geoJson.features[0].properties.status, 'ok');
   assert.equal(geoJson.features[0].properties.country, 'AM');
 });
+
+test('isRecentObservation rejects future-dated observations beyond MAX_FUTURE_SKEW_MS (120s)', async () => {
+  const { isRecentObservation } = await import('../dist/observation-values.js');
+  const nowMs = Date.parse('2026-10-27T12:00:00Z');
+  assert.equal(isRecentObservation(new Date(nowMs - 60_000).toISOString(), nowMs), true);
+  assert.equal(isRecentObservation(new Date(nowMs + 120_000).toISOString(), nowMs), true);
+  assert.equal(isRecentObservation(new Date(nowMs + 120_001).toISOString(), nowMs), false);
+  assert.equal(isRecentObservation(new Date(nowMs + 6 * 3600_000).toISOString(), nowMs), false);
+  assert.equal(isRecentObservation(new Date(nowMs + 24 * 3600_000).toISOString(), nowMs), false);
+});

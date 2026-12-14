@@ -177,3 +177,42 @@ test('one timeout budget covers catalogue discovery and every refill batch', asy
   assert.equal(result.feedErrors[0].kind, 'timeout');
   assert.equal(result.complete, false);
 });
+
+test('passes profile=live on nearby catalogue query and refills past 30 stale PWS stations to find a fresh slot-31 station', async () => {
+  const staleEntries = Array.from({ length: 30 }, (_, index) => ({
+    ...candidate(index + 1),
+    category: 'pws',
+  }));
+  const freshEntry = { ...candidate(31), category: 'freeflight' };
+  const entries = [...staleEntries, freshEntry];
+  const staleAt = new Date(Date.parse(servedAt) - 89 * 60_000).toISOString();
+  const freshAt = new Date(Date.parse(servedAt) - 60_000).toISOString();
+  const { client, calls } = fixtureClient(entries, ids => Response.json(feedDocument(
+    ids.map(id => {
+      const entry = entries.find(item => item.uid === id);
+      return station(entry, 'ok', entry.uid === 'custom:31' ? freshAt : staleAt);
+    }),
+  )));
+  const result = await loadNearbyWind(client, { ...query, maxAgeMs: 120 * 60_000 });
+  assert.equal(calls[0].searchParams.get('profile'), 'live');
+  assert.deepEqual(calls.slice(1).map(url => url.searchParams.get('ids').split(',').length), [30, 1]);
+  assert.equal(result.checkedUids.length, 31);
+  assert.ok(result.observations.some(item => item.station.id === 'custom:31'));
+});
+
+test('rejects observations timestamped more than 120s ahead of servedAt (+6h, +24h)', async () => {
+  const servedMs = Date.parse(servedAt);
+  const withinSkew = {
+    station: station(candidate(1), 'ok', new Date(servedMs + 120_000).toISOString()),
+    servedAt, receivedAtMs: 10_000,
+  };
+  assert.equal(observationAgeMs(withinSkew, 10_000), 0);
+
+  for (const futureMs of [120_001, 6 * 3600_000, 24 * 3600_000]) {
+    const bogus = {
+      station: station(candidate(1), 'ok', new Date(servedMs + futureMs).toISOString()),
+      servedAt, receivedAtMs: 10_000,
+    };
+    assert.equal(observationAgeMs(bogus, 10_000), Infinity, `+${futureMs}ms observation must be rejected`);
+  }
+});

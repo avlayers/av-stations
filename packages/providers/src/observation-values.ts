@@ -1,3 +1,5 @@
+import { MAX_FUTURE_SKEW_MS } from '@stations/contracts';
+
 export const KNOTS_TO_MPS = 0.5144444444444445;
 export const MPH_TO_MPS = 0.44704;
 export const FEET_TO_METERS = 0.3048;
@@ -20,7 +22,7 @@ export function isRecentObservation(
   const obsMs = typeof observedAt === 'number' ? observedAt : observationTimeMs(observedAt);
   if (!Number.isFinite(obsMs) || !Number.isFinite(nowMs)) return false;
   const ageMs = nowMs - obsMs;
-  return ageMs <= maxAgeMs && ageMs >= -86_400_000;
+  return ageMs <= maxAgeMs && ageMs >= -MAX_FUTURE_SKEW_MS;
 }
 
 /** Magnus approximation for relative humidity (%) from temperature and dew point (°C). */

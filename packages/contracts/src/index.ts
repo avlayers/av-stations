@@ -120,6 +120,7 @@ export type {
 } from './catalogue.ts';
 
 export {
+  MAX_FUTURE_SKEW_MS,
   catalogueToGeoJson,
   feedToGeoJson,
   pilotFreshness,
