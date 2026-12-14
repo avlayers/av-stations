@@ -53,9 +53,20 @@ export interface ProviderStationDefaults {
   readonly recommendedPollSeconds: number;
 }
 
+export interface ProviderManifest {
+  readonly discoveryMode: DiscoveryMode;
+  readonly secretEnvVars: readonly string[];
+  readonly crawlSecretEnvVars?: readonly string[];
+  readonly requiredLocatorKeys: readonly string[];
+  readonly defaultCapabilities: StationCapabilities;
+  readonly samplingWindowSeconds: number | null;
+  readonly recommendedPollSeconds: number;
+}
+
 export interface StationNetworkProvider {
   readonly vendor: StationVendor;
   readonly coverage: Coverage;
+  readonly manifest: ProviderManifest;
   readonly defaults?: ProviderStationDefaults;
   readonly discoveryMode?: DiscoveryMode;
   discover(options?: DiscoverOptions): Promise<CatalogueStation[]>;

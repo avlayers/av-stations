@@ -301,6 +301,19 @@ const coverage: Coverage = { kind: 'global' };
 export const rawsProvider: StationNetworkProvider = {
   vendor: 'raws',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'raws');
     const batches: CatalogueStation[][] = [seeds];

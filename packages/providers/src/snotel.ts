@@ -251,6 +251,19 @@ const coverage: Coverage = { kind: 'global' };
 export const snotelProvider: StationNetworkProvider = {
   vendor: 'snotel',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 3_600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'snotel');
     const batches: CatalogueStation[][] = [seeds];

@@ -632,7 +632,7 @@ export async function crawlCatalogue(options = {}) {
       }
       const fallbackMode = options.offline
         ? 'seeded-only'
-        : (providers[vendor].discoveryMode ?? 'enumerated');
+        : (providers[vendor].manifest?.discoveryMode ?? providers[vendor].discoveryMode ?? 'enumerated');
       const resolvedLedger = discoveryLedger ?? {
         discoveryMode: fallbackMode,
         expectedQueries: fallbackMode === 'seeded-only' || fallbackMode === 'disabled' ? 0 : 1,
@@ -684,7 +684,7 @@ export async function crawlCatalogue(options = {}) {
     vendorCounts[vendor] = stations.length;
     const defaultMode = options.offline
       ? 'seeded-only'
-      : (providers[vendor].discoveryMode ?? 'enumerated');
+      : (providers[vendor].manifest?.discoveryMode ?? providers[vendor].discoveryMode ?? 'enumerated');
     const finalLedger = discoveryLedger ?? {
       discoveryMode: defaultMode,
       expectedQueries: defaultMode === 'seeded-only' || defaultMode === 'disabled' ? 0 : 1,

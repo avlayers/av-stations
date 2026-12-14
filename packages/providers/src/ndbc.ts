@@ -422,6 +422,19 @@ const coverage: Coverage = { kind: 'global' };
 export const ndbcProvider: StationNetworkProvider = {
   vendor: 'ndbc',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 480,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'ndbc');
     const batches: CatalogueStation[][] = [seeds];

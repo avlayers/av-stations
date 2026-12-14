@@ -329,6 +329,19 @@ export function createOgimetSynopProvider(
   return {
     vendor: options.vendor,
     coverage,
+    manifest: {
+      discoveryMode: 'enumerated',
+      secretEnvVars: [],
+      requiredLocatorKeys: [],
+      defaultCapabilities: {
+        gustLull: true,
+        temperature: true,
+        conditions: true,
+        history: true,
+      },
+      samplingWindowSeconds: 600,
+      recommendedPollSeconds: cacheTtlSeconds,
+    },
     defaults: {
       capabilities: {
         gustLull: true,

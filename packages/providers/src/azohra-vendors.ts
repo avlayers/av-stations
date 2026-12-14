@@ -40,6 +40,7 @@ import {
 import type {
   DiscoverOptions,
   ProviderCredentials,
+  ProviderManifest,
   StationNetworkProvider,
 } from './types.ts';
 import { credentialScopedEnvironment } from './freeflight-observations.ts';
@@ -414,12 +415,18 @@ async function probeWindnerdStationInit(
 
 export function createSeededProvider(
   vendor: StationVendor,
+  manifest: Omit<ProviderManifest, 'discoveryMode'>,
   toConfig: (station: CatalogueStation, credentials?: ProviderCredentials) => StationConfigInput,
 ): StationNetworkProvider {
   const coverage: Coverage = { kind: 'global' };
+  const fullManifest: ProviderManifest = {
+    ...manifest,
+    discoveryMode: 'seeded-only',
+  };
   return {
     vendor,
     coverage,
+    manifest: fullManifest,
     discoveryMode: 'seeded-only',
     async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
       const seeds = (options.seeds ?? []).filter(station => station.vendor === vendor);
@@ -439,6 +446,22 @@ const createSeededAzohraProvider = createSeededProvider;
 export const windnerdProvider: StationNetworkProvider = {
   vendor: 'windnerd',
   coverage: { kind: 'global' },
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: ['locationId'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+      live: true,
+      battery: true,
+      recentSummaries: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windnerd');
     const batches: CatalogueStation[][] = [seeds];
@@ -508,15 +531,52 @@ export const windnerdProvider: StationNetworkProvider = {
 
 export const tempestProvider: StationNetworkProvider = createSeededAzohraProvider(
   'tempest',
+  {
+    secretEnvVars: ['TEMPEST_TOKEN'],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   tempestConfigFromCatalogue,
 );
 
 export const ecowittProvider: StationNetworkProvider = createSeededAzohraProvider(
   'ecowitt',
+  {
+    secretEnvVars: ['ECOWITT_APP_KEY', 'ECOWITT_API_KEY'],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+      battery: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   ecowittConfigFromCatalogue,
 );
 
 export const campbellProvider: StationNetworkProvider = createSeededAzohraProvider(
   'campbell',
+  {
+    secretEnvVars: [],
+    requiredLocatorKeys: ['baseUrl'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   station => campbellConfigFromCatalogue(station),
 );

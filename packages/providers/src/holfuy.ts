@@ -616,6 +616,20 @@ const coverage: Coverage = { kind: 'global' };
 export const holfuyProvider: StationNetworkProvider = {
   vendor: 'holfuy',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: ['HOLFUY_API_KEY'],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+      battery: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   defaults: {
     capabilities: {
       gustLull: true,

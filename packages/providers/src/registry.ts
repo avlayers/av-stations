@@ -43,13 +43,11 @@ import {
   windnerdProvider,
 } from './azohra-vendors.ts';
 import { conaguaProvider } from './conagua.ts';
-import {
-  ambientProvider,
-  cwopProvider,
-  synopticProvider,
-  windyProvider,
-  wundergroundProvider,
-} from './cwop.ts';
+import { ambientProvider } from './ambient.ts';
+import { cwopProvider } from './cwop.ts';
+import { synopticProvider } from './synoptic.ts';
+import { windyProvider } from './windy.ts';
+import { wundergroundProvider } from './wunderground.ts';
 import { ecccProvider } from './eccc.ts';
 import { holfuyProvider } from './holfuy.ts';
 import { iemProvider } from './iem.ts';
@@ -174,12 +172,12 @@ function targetProviderDefaults(
   station: CatalogueStation,
   targetVendor: StationVendor,
 ): Pick<CatalogueStation, 'capabilities' | 'samplingWindowSeconds' | 'recommendedPollSeconds'> {
-  const defaults = providerForVendor(targetVendor)?.defaults;
-  if (defaults) {
+  const manifest = providerForVendor(targetVendor)?.manifest;
+  if (manifest) {
     return {
-      capabilities: { ...defaults.capabilities },
-      samplingWindowSeconds: defaults.samplingWindowSeconds,
-      recommendedPollSeconds: defaults.recommendedPollSeconds,
+      capabilities: { ...manifest.defaultCapabilities },
+      samplingWindowSeconds: manifest.samplingWindowSeconds,
+      recommendedPollSeconds: manifest.recommendedPollSeconds,
     };
   }
   return {

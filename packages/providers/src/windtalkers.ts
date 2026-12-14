@@ -948,6 +948,19 @@ const coverage: Coverage = { kind: 'global' };
 export const weatherLinkProvider: StationNetworkProvider = {
   vendor: 'weatherlink',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   defaults: {
     capabilities: {
       gustLull: true,
@@ -985,6 +998,18 @@ export const weatherLinkProvider: StationNetworkProvider = {
 
 export const realtimeTxtProvider: StationNetworkProvider = createSeededProvider(
   'realtime_txt',
+  {
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 30,
+  },
   station =>
     customStationConfig(station, ({ environment, historyHours, mode }) =>
       loadRealtimeTxtStation({ station }, { environment, historyHours, mode }),
