@@ -37,6 +37,8 @@ import {
   MAX_OBSERVATION_AGE_SECONDS,
   finiteNumber,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   windDirection,
 } from './observation-values.ts';
 import { countryHintFromTimeZoneOrName } from './region-hints.ts';
@@ -93,9 +95,9 @@ export function parseWindGuruCurrent(text: string, expectedStationId?: string): 
     windAvgMps,
     windDirectionDeg: isCalm(windAvgMps) ? null : windDirection(dirDeg),
     windGustMps:
-      maxKt === null || maxKt < 0 ? null : plausibleWindMps(maxKt * KNOTS_TO_MPS, 'WindGuru'),
+      maxKt === null || isWindSentinel(maxKt) ? null : optionalWindMps(maxKt * KNOTS_TO_MPS),
     windLullMps:
-      minKt === null || minKt < 0 ? null : plausibleWindMps(minKt * KNOTS_TO_MPS, 'WindGuru'),
+      minKt === null || isWindSentinel(minKt) ? null : optionalWindMps(minKt * KNOTS_TO_MPS),
     temperatureC,
     windChillC: null,
     conditions,

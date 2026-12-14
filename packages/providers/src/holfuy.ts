@@ -41,10 +41,14 @@ import type {
 import { credentialCacheScope, observationTimeIso } from './freeflight-observations.ts';
 import {
   FEET_TO_METERS,
+  fahrenheitToCelsius,
   finiteNumber,
   isRecentObservation,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   utcObservationTimeMs,
+  validTemperatureC,
   windDirection,
 } from './observation-values.ts';
 
@@ -57,6 +61,7 @@ const CACHE_TTL_SECONDS = 60;
 export type HolfuyStationConfig = {
   readonly station: CatalogueStation;
   readonly password?: string;
+  readonly allowKeylessFallback?: boolean;
 };
 
 export type HolfuyAdapterOptions = StationAdapterOptions & {
@@ -70,22 +75,47 @@ export interface HolfuyObservation {
   readonly telemetry: StationTelemetry | null;
 }
 
-function parseHolfuySpeedMps(value: unknown, speedUnit: string): number | null {
+function convertHolfuySpeedMps(
+  value: unknown,
+  speedUnit: string,
+  filterSentinel: boolean,
+): number | null {
   const n = finiteNumber(value);
   if (n === null) return null;
   const normalizedUnit = speedUnit.trim().toLowerCase();
   if (!['km/h', 'kmh', 'mph', 'knots', 'kt', 'm/s'].includes(normalizedUnit)) {
     throw new Error(`Holfuy returned unsupported wind unit: ${speedUnit}`);
   }
-  const mps =
-    normalizedUnit === 'km/h' || normalizedUnit === 'kmh'
-      ? kmhToMps(n)
-      : normalizedUnit === 'mph'
-        ? n * 0.44704
-        : normalizedUnit === 'knots' || normalizedUnit === 'kt'
-          ? n * 0.5144444444444445
-          : n;
-  return plausibleWindMps(mps, 'Holfuy');
+  if (filterSentinel && isWindSentinel(n)) return null;
+  return normalizedUnit === 'km/h' || normalizedUnit === 'kmh'
+    ? kmhToMps(n)
+    : normalizedUnit === 'mph'
+      ? n * 0.44704
+      : normalizedUnit === 'knots' || normalizedUnit === 'kt'
+        ? n * 0.5144444444444445
+        : n;
+}
+
+function parseHolfuyRequiredSpeedMps(value: unknown, speedUnit: string): number | null {
+  const mps = convertHolfuySpeedMps(value, speedUnit, false);
+  return mps === null ? null : plausibleWindMps(mps, 'Holfuy');
+}
+
+function parseHolfuyOptionalSpeedMps(value: unknown, speedUnit: string): number | null {
+  const mps = convertHolfuySpeedMps(value, speedUnit, true);
+  return optionalWindMps(mps);
+}
+
+function isHolfuyAuthError(error: unknown): boolean {
+  if (isRecord(error)) {
+    const status = error.status;
+    if (status === 401 || status === 403) return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  if (/\b(?:401|403)\b/.test(message)) return true;
+  return /^Holfuy error:.*(?:pass|auth|access|denied|forbidden|unauthor|allow|entitle|key|invalid|wrong|permission|private)/i.test(
+    message,
+  );
 }
 
 export function parseHolfuyObservation(text: string, expectedStationId: string): HolfuyObservation {
@@ -108,14 +138,14 @@ export function parseHolfuyObservation(text: string, expectedStationId: string):
 
   const windBlock = isRecord(data.wind) ? data.wind : data;
   const speedUnit = typeof windBlock.unit === 'string' ? windBlock.unit : 'm/s';
-  const windAvgMps = parseHolfuySpeedMps(windBlock.speed, speedUnit);
+  const windAvgMps = parseHolfuyRequiredSpeedMps(windBlock.speed, speedUnit);
   if (windAvgMps === null) throw new Error('Holfuy payload is missing wind speed');
 
-  const windGustMps = parseHolfuySpeedMps(windBlock.gust, speedUnit);
-  const windLullMps = parseHolfuySpeedMps(windBlock.min, speedUnit);
+  const windGustMps = parseHolfuyOptionalSpeedMps(windBlock.gust, speedUnit);
+  const windLullMps = parseHolfuyOptionalSpeedMps(windBlock.min, speedUnit);
   const directionRaw = finiteNumber(windBlock.direction);
 
-  const temperatureC = finiteNumber(data.temperature);
+  const temperatureC = validTemperatureC(finiteNumber(data.temperature));
   const humidity = finiteNumber(data.humidity);
   const pressure = finiteNumber(data.pressure);
   const hasConditions = humidity !== null || pressure !== null;
@@ -129,9 +159,11 @@ export function parseHolfuyObservation(text: string, expectedStationId: string):
       }
     : null;
 
+  // Holfuy API may report 0..100% battery charge or actual pack voltage; only populate
+  // batteryVoltage when the value falls in the plausible voltage range (2.5..30 V).
   const battery = finiteNumber(data.battery);
   const telemetry: StationTelemetry | null =
-    battery !== null && battery >= 0 && battery <= 100 ? { batteryVoltage: battery } : null;
+    battery !== null && battery >= 2.5 && battery <= 30 ? { batteryVoltage: battery } : null;
 
   return {
     reading: {
@@ -187,13 +219,21 @@ export function parseHolfuyWidgetJson(text: string, referenceNowMs?: number): Ho
     parseHolfuyRelativeUpdatedIso(data.updated, referenceNowMs);
   if (!observedAt) throw new Error('Holfuy widget is missing an observation timestamp');
   const speedUnit = typeof data.su === 'string' ? data.su : typeof data.unit === 'string' ? data.unit : 'km/h';
-  const windAvgMps = parseHolfuySpeedMps(data.speed ?? data.wind_speed, speedUnit);
+  const windAvgMps = parseHolfuyRequiredSpeedMps(data.speed ?? data.wind_speed, speedUnit);
   if (windAvgMps === null) throw new Error('Holfuy widget payload is missing speed');
 
-  const windGustMps = parseHolfuySpeedMps(data.gust ?? data.wind_gust, speedUnit);
-  const windLullMps = parseHolfuySpeedMps(data.min ?? data.lull, speedUnit);
+  const windGustMps = parseHolfuyOptionalSpeedMps(data.gust ?? data.wind_gust, speedUnit);
+  const windLullMps = parseHolfuyOptionalSpeedMps(data.min ?? data.lull, speedUnit);
   const dirDeg = finiteNumber(data.dir ?? data.direction);
-  const temperatureC = finiteNumber(data.temperature ?? data.temp);
+  const rawTemp = finiteNumber(data.temperature ?? data.temp);
+  const tempUnit = typeof data.tu === 'string' ? data.tu.trim().toUpperCase() : 'C';
+  const temperatureC = validTemperatureC(
+    rawTemp === null
+      ? null
+      : tempUnit === 'F' || tempUnit === '°F'
+        ? fahrenheitToCelsius(rawTemp)
+        : rawTemp,
+  );
   const humidity = finiteNumber(data.humidity ?? data.rh);
   const pressure = finiteNumber(data.pressure ?? data.baro);
 
@@ -519,7 +559,7 @@ async function fetchHolfuyKeylessWidget(
 
 export const loadHolfuyStation = defineStationAdapter<HolfuyStationConfig, HolfuyAdapterOptions>({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'Holfuy'),
-  load: async ({ station, password }, { environment, options }) => {
+  load: async ({ station, password, allowKeylessFallback }, { environment, options }) => {
     const url = new URL(options.baseUrl ?? HOLFUY_LIVE_URL);
     url.searchParams.set('s', station.nativeId);
     if (password) url.searchParams.set('pw', password);
@@ -545,7 +585,8 @@ export const loadHolfuyStation = defineStationAdapter<HolfuyStationConfig, Holfu
         telemetry: observation.telemetry,
       };
     } catch (apiError) {
-      if (password) throw apiError;
+      const canFallback = !password || (allowKeylessFallback === true && isHolfuyAuthError(apiError));
+      if (!canFallback) throw apiError;
       const widgetObs = await fetchHolfuyKeylessWidget(environment, station.nativeId, options);
       return {
         reading: widgetObs.reading,
@@ -628,11 +669,14 @@ export const holfuyProvider: StationNetworkProvider = {
     station: CatalogueStation,
     credentials?: ProviderCredentials,
   ): StationConfigInput {
-    const password =
-      credentials?.holfuyPasswords?.[station.nativeId] ??
-      credentials?.holfuyApiKey;
+    const stationPassword = credentials?.holfuyPasswords?.[station.nativeId];
+    const password = stationPassword ?? credentials?.holfuyApiKey;
+    const allowKeylessFallback = !stationPassword && Boolean(credentials?.holfuyApiKey);
     return customStationConfig(station, ({ environment, historyHours, mode }) =>
-      loadHolfuyStation({ station, password }, { environment, historyHours, mode }),
+      loadHolfuyStation(
+        { station, password, allowKeylessFallback },
+        { environment, historyHours, mode },
+      ),
     );
   },
 };

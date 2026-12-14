@@ -26,6 +26,7 @@ import {
 } from './server.ts';
 import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
+  MAX_FUTURE_SKEW_MS,
   formatStationUid,
   mergeCatalogueStations,
   type CatalogueStation,
@@ -187,9 +188,19 @@ export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterO
       cacheTtlSeconds: CACHE_TTL_SECONDS,
       subject: `AWC METAR ${station.nativeId}`,
     });
-    const parsed = parseAwcMetarList(text).find(
-      entry => entry.station.nativeId === station.nativeId.toUpperCase(),
-    );
+    const nowMs = environment.now().getTime();
+    const expectedId = station.nativeId.toUpperCase();
+    let parsed: AwcParsedMetar | null = null;
+    let newestMs = -Infinity;
+    for (const entry of parseAwcMetarList(text)) {
+      if (entry.station.nativeId !== expectedId) continue;
+      const obsMs = Date.parse(entry.reading.observedAt);
+      if (!Number.isFinite(obsMs) || obsMs > nowMs + MAX_FUTURE_SKEW_MS) continue;
+      if (obsMs > newestMs) {
+        newestMs = obsMs;
+        parsed = entry;
+      }
+    }
     if (!parsed) {
       throw new Error(`AWC returned no METAR observation for ${station.nativeId}`);
     }

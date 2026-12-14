@@ -77,7 +77,7 @@ test('batch parsers retain valid observations and report each malformed row once
   const owm = parseOpenWindMapArchive(
     JSON.stringify({ data: [
       pioupiou,
-      { ...pioupiou, id: 998, measurements: { ...pioupiou.measurements, wind_speed_max: -1 } },
+      { ...pioupiou, id: 998, measurements: { ...pioupiou.measurements, wind_speed_avg: -1 } },
       {},
     ] }),
     (error, index) => owmFailures.push({ error, index }),

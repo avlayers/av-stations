@@ -1,5 +1,5 @@
 import { kmhToMps, plausibleWindMps } from '@azohra/meteo.core';
-import { type Reading } from '@azohra/meteo.station';
+import { isCalm, type Reading } from '@azohra/meteo.station';
 import {
   fetchUpstreamText,
   logUpstreamFailure,
@@ -29,6 +29,8 @@ import {
   finiteNumber,
   isRecentObservation,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   validTemperatureC,
   windDirection,
 } from './observation-values.ts';
@@ -134,14 +136,17 @@ export function parseZephyrObservation(text: string): Reading {
   if (!lastUpdate) throw new Error('Zephyr observation missing lastUpdate');
   const avgKmh = finiteNumber(data.currentAverage);
   if (avgKmh === null) throw new Error('Zephyr observation missing currentAverage');
+  const windAvgMps = plausibleWindMps(kmhToMps(avgKmh), 'Zephyr');
   const gustKmh = finiteNumber(data.currentGust);
+  const windGustMps =
+    gustKmh === null || isWindSentinel(gustKmh) ? null : optionalWindMps(kmhToMps(gustKmh));
   const bearing = finiteNumber(data.currentBearing);
   const temperatureC = validTemperatureC(finiteNumber(data.currentTemperature) ?? Number.NaN);
   return {
     observedAt: new Date(lastUpdate).toISOString(),
-    windAvgMps: plausibleWindMps(kmhToMps(avgKmh), 'Zephyr'),
-    windDirectionDeg: bearing === null ? null : windDirection(bearing),
-    windGustMps: gustKmh === null ? null : plausibleWindMps(kmhToMps(gustKmh), 'Zephyr'),
+    windAvgMps,
+    windDirectionDeg: isCalm(windAvgMps) || bearing === null ? null : windDirection(bearing),
+    windGustMps,
     windLullMps: null,
     temperatureC,
     windChillC: null,

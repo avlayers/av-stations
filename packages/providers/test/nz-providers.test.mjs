@@ -50,7 +50,13 @@ test('NZ WMO SYNOP Ogimet parser accepts block-93 AAXX lines', () => {
     '93439,2026,10,27,12,00,AAXX 27124 93439 329// 21499 00105 10112 20085 40182 333 91215=';
   const extended = parseOgimetSynopLine(knots);
   assert.ok(Math.abs(extended.reading.windAvgMps - 105 * 0.5144444444444445) < 1e-9);
-  assert.ok(Math.abs(extended.reading.windGustMps - 15 * 0.5144444444444445) < 1e-9);
+  assert.equal(extended.reading.windGustMps, null);
+
+  const gustAndMean =
+    '93439,2026,10,27,12,00,AAXX 27121 93439 329// 21408 10112 20085 40182 333 91018 91208=';
+  const peakGust = parseOgimetSynopLine(gustAndMean);
+  assert.equal(peakGust.reading.windAvgMps, 8);
+  assert.equal(peakGust.reading.windGustMps, 18);
   assert.equal(
     parseOgimetSynopLine(
       '93439,2026,10,27,12,00,AAXX 27124 93439 329// 21499 10112 20085 40182=',
@@ -96,10 +102,10 @@ test('ECan ArcGIS parser keeps recent gauges and normalizes km/h', () => {
         attributes: {
           station: 'Woolston',
           date_time: NOW - 60_000,
-          windspeed: 0.7,
+          windspeed: 5.0,
           windspeed_kph: 18,
           winddirection: 112,
-          windmax: 25,
+          windmax: 6.9,
         },
         geometry: { x: 172.6818, y: -43.5568 },
       },
@@ -122,7 +128,7 @@ test('ECan ArcGIS parser keeps recent gauges and normalizes km/h', () => {
   assert.equal(stations[0].region, 'Canterbury');
   const reading = parseEcanObservation(JSON.stringify(payload), 'Woolston');
   assert.ok(Math.abs(reading.windAvgMps - 18 / 3.6) < 1e-9);
-  assert.ok(Math.abs(reading.windGustMps - 25 / 3.6) < 1e-9);
+  assert.equal(reading.windGustMps, 6.9);
   assert.equal(reading.windDirectionDeg, 112);
 });
 

@@ -6,6 +6,7 @@ import {
   finiteNumber,
   isRecentObservation,
   isRecord,
+  isWindSentinel,
   observationTimeMs,
   optionalWindMps,
   pressureHpa,
@@ -35,6 +36,7 @@ import {
 } from './server.ts';
 import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
+  MAX_FUTURE_SKEW_MS,
   formatStationUid,
   mergeCatalogueStations,
   type CatalogueStation,
@@ -76,24 +78,84 @@ export const AMBIENT_DEVICES_URL = 'https://rt.ambientweather.net/v1/devices';
 
 const CACHE_TTL_SECONDS = 120;
 
-/**
- * Parses a raw APRS / CWOP weather packet:
- * Example: `CW0001>APRS,TCPXX*:@261800z4729.97N/12200.54W_315/012g018t058r000p000P000h65b10142`
- */
-export function parseAprsWxPacket(rawText: string, nowMs = Date.now(), expectedCallsign?: string): Reading {
-  const lines = rawText.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').trim().split(/\r?\n/);
-  const clean = lines.find(line => /_/.test(line) && (!expectedCallsign
-    || line.match(/([A-Z0-9-]+)>[^:]*:/i)?.[1]?.toUpperCase() === expectedCallsign.toUpperCase())) ?? '';
-  const timestamp = clean.match(/[@/](\d{2})(\d{2})(\d{2})z/i);
-  if (!timestamp || !Number.isFinite(nowMs)) throw new Error('APRS/CWOP packet is missing a UTC observation timestamp');
+const APRS_DAY_CLOCK_DRIFT_GUARD_MS = 24 * 3_600_000;
+const APRS_HOUR_CLOCK_DRIFT_GUARD_MS = 6 * 3_600_000;
+
+function parseAprsTimestampMs(line: string, nowMs: number): number {
+  if (!Number.isFinite(nowMs)) return Number.NaN;
   const reference = new Date(nowMs);
-  const candidates = [-1, 0, 1].map(offset => {
-    const month = new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + offset, 1));
-    return utcPartsMs(month.getUTCFullYear(), month.getUTCMonth() + 1, Number(timestamp[1]), Number(timestamp[2]), Number(timestamp[3]));
-  }).filter(ms => Number.isFinite(ms) && ms <= nowMs + 300_000);
-  const observedAtMs = Math.max(...candidates);
-  if (!Number.isFinite(observedAtMs)) throw new Error('APRS/CWOP packet has an invalid observation timestamp');
-  const wxMatch = clean.match(/_(\d{3}|\.{3})\/(\d{3}|\.{3})g(\d{3}|\.{3})t(-?\d{2,3}|\.{3})([^\r\n]*)/);
+  const dhmMatch = line.match(/[@/](\d{2})(\d{2})(\d{2})z/i);
+  if (dhmMatch) {
+    const day = Number(dhmMatch[1]);
+    const hour = Number(dhmMatch[2]);
+    const minute = Number(dhmMatch[3]);
+    const allCandidates = [-1, 0, 1]
+      .map(offset => {
+        const month = new Date(
+          Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + offset, 1),
+        );
+        return utcPartsMs(month.getUTCFullYear(), month.getUTCMonth() + 1, day, hour, minute);
+      })
+      .filter(Number.isFinite);
+    // Reject slight future clock drift (> MAX_FUTURE_SKEW_MS) rather than mis-anchoring to last month.
+    if (
+      allCandidates.some(
+        ms => ms > nowMs + MAX_FUTURE_SKEW_MS && ms <= nowMs + APRS_DAY_CLOCK_DRIFT_GUARD_MS,
+      )
+    ) {
+      return Number.NaN;
+    }
+    const valid = allCandidates.filter(ms => ms <= nowMs + MAX_FUTURE_SKEW_MS);
+    return valid.length > 0 ? Math.max(...valid) : Number.NaN;
+  }
+
+  const hmsMatch = line.match(/[@/](\d{2})(\d{2})(\d{2})h/i);
+  if (hmsMatch) {
+    const hour = Number(hmsMatch[1]);
+    const minute = Number(hmsMatch[2]);
+    const second = Number(hmsMatch[3]);
+    if (hour > 23 || minute > 59 || second > 59) return Number.NaN;
+    const allCandidates = [-1, 0, 1]
+      .map(offset =>
+        Date.UTC(
+          reference.getUTCFullYear(),
+          reference.getUTCMonth(),
+          reference.getUTCDate() + offset,
+          hour,
+          minute,
+          second,
+        ),
+      )
+      .filter(Number.isFinite);
+    if (
+      allCandidates.some(
+        ms => ms > nowMs + MAX_FUTURE_SKEW_MS && ms <= nowMs + APRS_HOUR_CLOCK_DRIFT_GUARD_MS,
+      )
+    ) {
+      return Number.NaN;
+    }
+    const valid = allCandidates.filter(ms => ms <= nowMs + MAX_FUTURE_SKEW_MS);
+    return valid.length > 0 ? Math.max(...valid) : Number.NaN;
+  }
+
+  return Number.NaN;
+}
+
+function parseSingleAprsWxLine(
+  line: string,
+  nowMs: number,
+): { observedAtMs: number; reading: Reading } {
+  const hasTimestampToken = /[@/]\d{6}[zh]/i.test(line);
+  if (!hasTimestampToken || !Number.isFinite(nowMs)) {
+    throw new Error('APRS/CWOP packet is missing a UTC observation timestamp');
+  }
+  const observedAtMs = parseAprsTimestampMs(line, nowMs);
+  if (!Number.isFinite(observedAtMs)) {
+    throw new Error('APRS/CWOP packet has an invalid observation timestamp');
+  }
+  const wxMatch = line.match(
+    /_(\d{3}|\.{3})\/(\d{3}|\.{3})(?:g(\d{3}|\.{3}))?t(-?\d{2,3}|\.{3})([^\r\n]*)/,
+  );
   if (!wxMatch) {
     throw new Error('APRS/CWOP packet did not contain a valid weather block');
   }
@@ -108,9 +170,9 @@ export function parseAprsWxPacket(rawText: string, nowMs = Date.now(), expectedC
 
   const gustMph = gustStr && gustStr !== '...' ? Number(gustStr) : null;
   const windGustMps =
-    gustMph === null || !Number.isFinite(gustMph)
+    gustMph === null || !Number.isFinite(gustMph) || isWindSentinel(gustMph)
       ? null
-      : plausibleWindMps(gustMph * MPH_TO_MPS, 'CWOP/APRS');
+      : optionalWindMps(gustMph * MPH_TO_MPS);
 
   const dirDeg = dirStr && dirStr !== '...' ? Number(dirStr) : null;
   const tempF = tempStr && tempStr !== '...' ? Number(tempStr) : null;
@@ -132,19 +194,60 @@ export function parseAprsWxPacket(rawText: string, nowMs = Date.now(), expectedC
   };
 
   return {
-    observedAt: new Date(observedAtMs).toISOString(),
-    windAvgMps,
-    windDirectionDeg:
-      isCalm(windAvgMps) || dirDeg === null || !Number.isFinite(dirDeg)
-        ? null
-        : windDirection(dirDeg),
-    windGustMps,
-    windLullMps: null,
-    temperatureC:
-      tempF === null || !Number.isFinite(tempF) ? null : fahrenheitToCelsius(tempF),
-    windChillC: null,
-    conditions,
+    observedAtMs,
+    reading: {
+      observedAt: new Date(observedAtMs).toISOString(),
+      windAvgMps,
+      // Per APRS spec, direction 000 denotes calm/missing/variable while 360 is true north (0 deg).
+      windDirectionDeg:
+        isCalm(windAvgMps) || dirDeg === null || !Number.isFinite(dirDeg) || dirDeg === 0
+          ? null
+          : windDirection(dirDeg),
+      windGustMps,
+      windLullMps: null,
+      temperatureC:
+        tempF === null || !Number.isFinite(tempF) ? null : fahrenheitToCelsius(tempF),
+      windChillC: null,
+      conditions,
+    },
   };
+}
+
+/**
+ * Parses raw APRS / CWOP weather packets and selects the newest valid observation
+ * within `MAX_FUTURE_SKEW_MS`.
+ * Example: `CW0001>APRS,TCPXX*:@261800z4729.97N/12200.54W_315/012g018t058r000p000P000h65b10142`
+ */
+export function parseAprsWxPacket(rawText: string, nowMs = Date.now(), expectedCallsign?: string): Reading {
+  const lines = rawText.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').trim().split(/\r?\n/);
+  const expectedUpper = expectedCallsign?.toUpperCase();
+  const matchingLines = lines.filter(
+    line =>
+      /_/.test(line) &&
+      (!expectedUpper || line.match(/([A-Z0-9-]+)>[^:]*:/i)?.[1]?.toUpperCase() === expectedUpper),
+  );
+  if (matchingLines.length === 0) {
+    throw new Error('APRS/CWOP packet is missing a UTC observation timestamp');
+  }
+
+  let newest: { observedAtMs: number; reading: Reading } | null = null;
+  let lastError: unknown = null;
+  for (const line of matchingLines) {
+    try {
+      const parsed = parseSingleAprsWxLine(line, nowMs);
+      if (!newest || parsed.observedAtMs >= newest.observedAtMs) {
+        newest = parsed;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!newest) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('APRS/CWOP packet did not contain a valid weather block');
+  }
+  return newest.reading;
 }
 
 export const loadCwopStation = defineStationAdapter<
@@ -318,9 +421,9 @@ export function parseWuPwsCurrent(text: string, expectedId?: string): Reading {
 
   const rawGust = finiteNumber(m.windGust);
   const windGustMps =
-    rawGust === null || rawGust < 0
+    rawGust === null || isWindSentinel(rawGust)
       ? null
-      : plausibleWindMps(isSi ? rawGust : kmhToMps(rawGust), 'WU PWS');
+      : optionalWindMps(isSi ? rawGust : kmhToMps(rawGust));
   const dirDeg = finiteNumber(obs.winddir);
   const temperatureC = finiteNumber(m.temp);
   const dewPointC = finiteNumber(m.dewpt);
@@ -379,37 +482,85 @@ export const loadWuPwsStation = defineStationAdapter<
   },
 });
 
-function parseSynopticObservationsBlock(obs: Record<string, unknown>): Reading | null {
-  const valOf = (prefix: string): { value: number; ms: number } | null => {
-    let latest: { value: number; ms: number } | null = null;
-    for (const [k, v] of Object.entries(obs)) {
-      if (k.startsWith(prefix) && isRecord(v)) {
-        const num = finiteNumber(v.value);
-        const ms = observationTimeMs(v.date_time);
-        if (num !== null && Number.isFinite(ms) && (!latest || ms > latest.ms)) {
-          latest = {
-            value: num,
-            ms,
-          };
-        }
+interface SynopticCandidate {
+  readonly suffix: string;
+  readonly value: number;
+  readonly ms: number;
+}
+
+function compareSynopticSuffix(a: string, b: string): number {
+  const ma = /^_(\d+)([a-z]*)$/i.exec(a);
+  const mb = /^_(\d+)([a-z]*)$/i.exec(b);
+  if (ma && mb) {
+    const derivedA = ma[2] ? 1 : 0;
+    const derivedB = mb[2] ? 1 : 0;
+    if (derivedA !== derivedB) return derivedA - derivedB;
+    const numA = Number(ma[1]);
+    const numB = Number(mb[1]);
+    if (numA !== numB) return numA - numB;
+  } else if (ma) {
+    return -1;
+  } else if (mb) {
+    return 1;
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function parseSynopticObservationsBlock(
+  obs: Record<string, unknown>,
+  sensorVariables?: Record<string, unknown>,
+): Reading | null {
+  const candidatesFor = (varName: string): SynopticCandidate[] => {
+    const prefix = `${varName}_value`;
+    const keySet = new Set<string>();
+    const declared = sensorVariables && isRecord(sensorVariables[varName]) ? sensorVariables[varName] : null;
+    if (declared) {
+      for (const k of Object.keys(declared)) {
+        if (Object.hasOwn(obs, k)) keySet.add(k);
       }
     }
-    return latest;
+    for (const k of Object.keys(obs)) {
+      if (k.startsWith(`${prefix}_`)) keySet.add(k);
+    }
+
+    const candidates: SynopticCandidate[] = [];
+    for (const k of keySet) {
+      const v = obs[k];
+      if (!isRecord(v)) continue;
+      const num = finiteNumber(v.value);
+      const ms = observationTimeMs(v.date_time);
+      if (num === null || !Number.isFinite(ms)) continue;
+      const suffixMatch = /_value(_[A-Za-z0-9]+)$/.exec(k);
+      const suffix = suffixMatch ? suffixMatch[1]! : k;
+      candidates.push({ suffix, value: num, ms });
+    }
+    candidates.sort((a, b) => compareSynopticSuffix(a.suffix, b.suffix));
+    return candidates;
   };
 
-  const wspd = valOf('wind_speed_value');
-  if (!wspd || optionalWindMps(wspd.value) === null) return null;
+  const speedCandidates = candidatesFor('wind_speed').filter(c => optionalWindMps(c.value) !== null);
+  let wspd: SynopticCandidate | null = null;
+  for (const candidate of speedCandidates) {
+    // Prefer newest timestamp; on equal timestamps, keep lower-ranked suffix (_1 before _2).
+    if (!wspd || candidate.ms > wspd.ms) {
+      wspd = candidate;
+    }
+  }
+  if (!wspd) return null;
+
   const windAvgMps = plausibleWindMps(wspd.value, 'Synoptic');
-  const concurrent = (prefix: string) => {
-    const value = valOf(prefix);
-    return value?.ms === wspd.ms ? value : null;
+  const concurrent = (varName: string): SynopticCandidate | null => {
+    const atTimestamp = candidatesFor(varName).filter(c => c.ms === wspd.ms);
+    if (atTimestamp.length === 0) return null;
+    return atTimestamp.find(c => c.suffix === wspd.suffix) ?? atTimestamp[0] ?? null;
   };
-  const wgst = concurrent('wind_gust_value');
-  const wdir = concurrent('wind_direction_value');
-  const temp = concurrent('air_temp_value');
-  const dewp = concurrent('dew_point_temperature_value');
-  const rh = concurrent('relative_humidity_value');
-  const slp = concurrent('sea_level_pressure_value');
+
+  const wgst = concurrent('wind_gust');
+  const wdir = concurrent('wind_direction');
+  const temp = concurrent('air_temp');
+  const dewp = concurrent('dew_point_temperature');
+  const rh = concurrent('relative_humidity');
+  const slp = concurrent('sea_level_pressure');
   const observedAtMs = wspd.ms;
 
   return {
@@ -417,9 +568,7 @@ function parseSynopticObservationsBlock(obs: Record<string, unknown>): Reading |
     windAvgMps,
     windDirectionDeg: isCalm(windAvgMps) || !wdir ? null : windDirection(wdir.value),
     windGustMps:
-      !wgst || optionalWindMps(wgst.value) === null
-        ? null
-        : plausibleWindMps(wgst.value, 'Synoptic'),
+      !wgst || isWindSentinel(wgst.value) ? null : optionalWindMps(wgst.value),
     windLullMps: null,
     temperatureC: validTemperatureC(temp ? temp.value : null),
     windChillC: null,
@@ -443,7 +592,9 @@ export function parseSynopticLatest(text: string, expectedId?: string): Reading 
       : null;
   const obs = stn && isRecord(stn.OBSERVATIONS) ? stn.OBSERVATIONS : null;
   if (!obs) throw new Error('Synoptic response is missing STATION[0].OBSERVATIONS');
-  const reading = parseSynopticObservationsBlock(obs);
+  const sensorVariables =
+    stn && isRecord(stn.SENSOR_VARIABLES) ? stn.SENSOR_VARIABLES : undefined;
+  const reading = parseSynopticObservationsBlock(obs, sensorVariables);
   if (!reading) throw new Error('Synoptic station is missing wind_speed_value');
   return reading;
 }
@@ -530,7 +681,8 @@ export function parseSynopticStationEntry(raw: unknown): SynopticParsedStation |
   };
 
   const obs = isRecord(raw.OBSERVATIONS) ? raw.OBSERVATIONS : null;
-  const reading = obs ? parseSynopticObservationsBlock(obs) : null;
+  const sensorVariables = isRecord(raw.SENSOR_VARIABLES) ? raw.SENSOR_VARIABLES : undefined;
+  const reading = obs ? parseSynopticObservationsBlock(obs, sensorVariables) : null;
   return { station, reading };
 }
 
@@ -749,9 +901,9 @@ export function parseAmbientDeviceObservation(text: string): Reading {
     windAvgMps,
     windDirectionDeg: isCalm(windAvgMps) || dirDeg === null ? null : windDirection(dirDeg),
     windGustMps:
-      gustMph === null || gustMph < 0
+      gustMph === null || isWindSentinel(gustMph)
         ? null
-        : plausibleWindMps(gustMph * MPH_TO_MPS, 'Ambient Weather'),
+        : optionalWindMps(gustMph * MPH_TO_MPS),
     windLullMps: null,
     temperatureC: validTemperatureC(tempF === null ? null : fahrenheitToCelsius(tempF)),
     windChillC: null,
