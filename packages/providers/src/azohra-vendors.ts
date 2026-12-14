@@ -39,6 +39,7 @@ import type {
 } from './types.ts';
 import { credentialScopedEnvironment } from './freeflight-observations.ts';
 import { isRecentObservation, isRecord } from './observation-values.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 
 export const WINDNERD_DIRECTORY_URL = 'https://windnerd.net/en/stations';
 export const WINDNERD_LOCATIONS_URL = 'https://windnerd.net/api/locations';
@@ -231,6 +232,12 @@ export function campbellConfigFromCatalogue(station: CatalogueStation): StationC
   if (!baseUrl || !timeZone) {
     return unconfiguredCustomStation(station, 'Campbell logger');
   }
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = assertAllowedUpstreamUrl(baseUrl, { allowHttpOrigins: [] }).toString();
+  } catch {
+    return unconfiguredCustomStation(station, 'Campbell logger');
+  }
   return {
     vendor: 'campbell',
     id: station.uid,
@@ -240,7 +247,7 @@ export function campbellConfigFromCatalogue(station: CatalogueStation): StationC
     elevationM: station.elevationM,
     timeZone,
     pageUrl: station.pageUrl,
-    baseUrl,
+    baseUrl: validatedBaseUrl,
     source,
     ...(typeof station.locator.currentTable === 'string'
       ? { currentTable: station.locator.currentTable }

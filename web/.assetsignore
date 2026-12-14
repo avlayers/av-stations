@@ -1,4 +1,7 @@
-/app.ts
+/*.ts
+/*.mts
+/tsconfig*.json
+/*.map
+/dist/*.map
 /styles.css
-/xct.ts
 /xct.css

@@ -40,10 +40,12 @@ import {
   stationMetaFromCatalogue,
   unconfiguredCustomStation,
 } from './azohra-vendors.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 export const CONAGUA_EMAS_CAPAS_URL =
   'https://smn.conagua.gob.mx/tools/PHP/ConsultaCapas.php?clave=20&tipo=EMAS';
+const CONAGUA_ALLOWED_HOSTS: readonly string[] = ['conagua.gob.mx', '.conagua.gob.mx'];
 const CACHE_TTL_SECONDS = 600;
 
 export type ConaguaStationConfig = {
@@ -172,9 +174,13 @@ export const loadConaguaStation = defineStationAdapter<
         ? station.locator.endpointUrl
         : options.capasUrl;
     if (!endpoint) throw new Error('CONAGUA station requires an observation endpoint; ConsultaCapas only provides catalogue metadata');
+    const endpointUrl = assertAllowedUpstreamUrl(endpoint, {
+      allowedHosts: CONAGUA_ALLOWED_HOSTS,
+      allowHttpOrigins: [],
+    });
 
     const text = await fetchUpstreamText(environment, {
-      url: endpoint,
+      url: endpointUrl,
       cacheKey: `conagua/ema/${station.nativeId}`,
       cacheTtlSeconds: CACHE_TTL_SECONDS,
       subject: `CONAGUA EMA ${station.nativeId}`,
@@ -221,6 +227,14 @@ export const conaguaProvider: StationNetworkProvider = {
   },
   toStationConfig(station: CatalogueStation): StationConfigInput {
     if (typeof station.locator.endpointUrl !== 'string' || !station.locator.endpointUrl.trim()) {
+      return unconfiguredCustomStation(station, 'SMN CONAGUA EMA');
+    }
+    try {
+      assertAllowedUpstreamUrl(station.locator.endpointUrl, {
+        allowedHosts: CONAGUA_ALLOWED_HOSTS,
+        allowHttpOrigins: [],
+      });
+    } catch {
       return unconfiguredCustomStation(station, 'SMN CONAGUA EMA');
     }
     return customStationConfig(station, ({ environment, historyHours, mode }) =>

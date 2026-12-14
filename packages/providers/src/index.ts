@@ -353,4 +353,11 @@ export {
   isRecentObservation,
 } from './observation-values.ts';
 
-export { createProviderFetch, type ProviderFetchOptions, type ProviderRateLimit } from './transport.ts';
+export {
+  LEGACY_HTTP_UPSTREAM_ORIGINS,
+  assertAllowedUpstreamUrl,
+  createProviderFetch,
+  type ProviderFetchOptions,
+  type ProviderRateLimit,
+  type UpstreamUrlOptions,
+} from './transport.ts';
