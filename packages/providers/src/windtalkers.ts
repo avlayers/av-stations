@@ -18,6 +18,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -681,7 +682,7 @@ async function discoverSierraGlidingStations(
           name: `${name} (Sierra Gliding)`,
           latitude,
           longitude,
-          elevationM: elevM !== null ? Math.round(elevM) : null,
+          elevationM: elevM !== null ? plausibleElevationM(Math.round(elevM)) : null,
           country: inferRegionCode({ latitude, longitude }, 'US'),
           region: longitude > -114 ? 'UT' : 'CA',
           timeZone: longitude > -114 ? 'America/Denver' : 'America/Los_Angeles',
@@ -804,11 +805,13 @@ async function discoverWeatherLinkMapStations(
             const rawName = typeof detail.sStation === 'string' ? detail.sStation.trim() : '';
             const name = rawName || `WeatherLink ${candidate.id.slice(0, 8)}`;
             const elevMatch = name.match(/\b([1-4])[',.]?(\d{3})\s*m\b/i);
-            const elevationM = elevMatch
-              ? Number(`${elevMatch[1]}${elevMatch[2]}`)
-              : /Nor-Amberd/i.test(name)
-                ? 2000
-                : null;
+            const elevationM = plausibleElevationM(
+              elevMatch
+                ? Number(`${elevMatch[1]}${elevMatch[2]}`)
+                : /Nor-Amberd/i.test(name)
+                  ? 2000
+                  : null,
+            );
             return {
               uid: formatStationUid('weatherlink', candidate.id),
               vendor: 'weatherlink' as const,
@@ -897,7 +900,10 @@ async function discoverAviationWxStations(
         continue;
       }
       const elevFt = finiteNumber(row.elevation_ft);
-      const elevationM = elevFt !== null ? Math.round(elevFt * FEET_TO_METERS) : null;
+      const elevationM =
+        elevFt !== null && elevFt > -999 && Math.abs(elevFt) < 1e6
+          ? plausibleElevationM(Math.round(elevFt * FEET_TO_METERS))
+          : null;
       const rawName = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id.toUpperCase();
       const faa = typeof row.faa === 'string' && row.faa.trim() ? row.faa.trim().toUpperCase() : id.toUpperCase();
       const nativeId = `avwx-${id}`;

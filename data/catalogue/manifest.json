@@ -8,26 +8,26 @@
     "AM",
     "NZ"
   ],
-  "totalStations": 44033,
-  "unknownCountryStations": 4655,
+  "totalStations": 44027,
+  "unknownCountryStations": 4657,
   "launchCorridorStations": 16301,
   "launchesIndexed": 1585,
   "countsByRegion": {
-    "US": 36448,
+    "US": 36441,
     "CA": 859,
     "MX": 71,
     "AM": 79,
-    "NZ": 1921
+    "NZ": 1920
   },
   "countsByCategory": {
-    "mountain": 14414,
-    "synoptic": 12927,
-    "pws": 12312,
+    "mountain": 14413,
+    "synoptic": 12926,
+    "pws": 12308,
     "freeflight": 3795,
     "marine": 585
   },
   "countsByPlace": {
-    "airport": 3464
+    "airport": 3463
   },
   "countsByVendor": {
     "avalanche": 143,
@@ -38,11 +38,11 @@
     "eccc": 841,
     "holfuy": 1192,
     "hydromet_am": 19,
-    "iem": 5233,
+    "iem": 5232,
     "ndbc": 585,
     "raws": 2416,
     "snotel": 354,
-    "synoptic": 25818,
+    "synoptic": 25813,
     "weatherlink": 2445,
     "windguru": 157,
     "windnerd": 1,
@@ -67,14 +67,14 @@
     "raws": 2416,
     "snotel": 354,
     "avalanche": 634,
-    "iem": 8410,
+    "iem": 8409,
     "nws": 991,
     "eccc": 845,
     "ndbc": 585,
     "conagua": 0,
     "cwop": 502,
     "wunderground": 1113,
-    "synoptic": 31887,
+    "synoptic": 31882,
     "ambient": 0,
     "climatenet": 29,
     "hydromet_am": 19,
@@ -450,7 +450,7 @@
     "vendors/holfuy.json": {
       "stations": 1191,
       "bytes": 830053,
-      "sha256": "feef269a7b47c6fbd848bf9319a3b5e98dcb0f845b08ac656e6181c4f13bcf23"
+      "sha256": "bfb8be4359d6085269f479532210e024a6a8fcac1fd67d7db507fbb29cd20bcc"
     },
     "vendors/awc.json": {
       "stations": 627,
@@ -460,7 +460,7 @@
     "vendors/windsmobi.json": {
       "stations": 3107,
       "bytes": 2325107,
-      "sha256": "e325edf230b1078bdd22f297aaefbdc507b54626a81a483f10db7da8d4e844b6"
+      "sha256": "1da6a608fef2f2f2d625ef81d9de9014f82fc0b1bd59cb180ade1ad95fed87fc"
     },
     "vendors/windspion.json": {
       "stations": 0,
@@ -503,9 +503,9 @@
       "sha256": "38576453495a008881fc7fda18953f66df3bb5acd8c25d74d56a1cf9b14c3085"
     },
     "vendors/iem.json": {
-      "stations": 8410,
-      "bytes": 5669754,
-      "sha256": "bf4b1c59d824aabe381bbb4464288840b9115bb615c5804184d1abd016109aa6"
+      "stations": 8409,
+      "bytes": 5669004,
+      "sha256": "330874124cc6faebf1e75addd15713b27563cb7215f0ed2b1ecd62705970d3a0"
     },
     "vendors/nws.json": {
       "stations": 991,
@@ -538,9 +538,9 @@
       "sha256": "54f35ccc66756a33fb02b55146c33bed6784ad7eb9edfe1a21e460daeeb91512"
     },
     "vendors/synoptic.json": {
-      "stations": 31887,
-      "bytes": 20632579,
-      "sha256": "cda34062b38e5d95d26c32b9d63ac12a60fabc3f621fbc65e42b9072ba3c7280"
+      "stations": 31882,
+      "bytes": 20629202,
+      "sha256": "c69fb554fb384664a4ae47eb23ac80e2f83e5c4e238e698362d2eae871ed59e4"
     },
     "vendors/ambient.json": {
       "stations": 0,
@@ -578,66 +578,66 @@
       "sha256": "ee57be62791eef4b8e34c739bff7e855785939d8a6ea03970400e575006fd938"
     },
     "stations.json": {
-      "stations": 44033,
-      "bytes": 36338328,
-      "sha256": "ed519e167b65f7ca888a38eb228e5b6d6392684624932ac39b4c38521a90ac13"
+      "stations": 44027,
+      "bytes": 37552917,
+      "sha256": "109c413980ba4c3d79b2bd4f7ea18e8d9135006b417370f58fd162102fd90c79"
     },
     "stations.geojson": {
-      "bytes": 56167392,
-      "sha256": "4e7efbcd8465194ad613b7a139b62c0e9288a28c590911fc0c68a19f4b1b82eb"
+      "bytes": 56416618,
+      "sha256": "b337f48463704830f41a38594a42accda582e304f8789c51c8373da91b85f309"
     },
     "stations.ndjson.gz": {
-      "bytes": 2621931,
-      "sha256": "986c846b743f91d7051d32f461df63b674878d2bfbce2ff70798c8f7436ee61f"
+      "bytes": 2865152,
+      "sha256": "6d7614df406187c20235fbefaedecfcb90db6db0fb1f7d460a4d6ea194ac3f91"
     },
     "launch-corridors.json": {
       "stations": 16301,
-      "bytes": 14447536,
-      "sha256": "60774bd333d3b2f934561a37d2a49b26e3c280dadc851f16b5fdfcd46a5204ec"
+      "bytes": 14848920,
+      "sha256": "a869f9e68334d7ae96e344f397a12ffe8ea496b141a32678a435bd511249100e"
     },
     "launch-corridors.geojson": {
-      "bytes": 21075190,
-      "sha256": "dd203c30b39666e32aa745172a94ceabb4681b9bc5ba338538b7e3bb7e4ff746"
+      "bytes": 21162277,
+      "sha256": "c246bbe7b55ed05e8f15122cf2830aa3522d2e547e90a752242862249258975c"
     },
     "regions/us.json": {
-      "bytes": 29843560,
-      "sha256": "ae849916a699cc39faa0f9ceeb547ae73d5dd1a17fc741b0f5ed09593563af78"
+      "bytes": 30955193,
+      "sha256": "7c676319b1cc55770bd6cc407e9c777fbae62d030f58252432a06f6f9fa2dec8"
     },
     "regions/us.ndjson.gz": {
-      "bytes": 2115771,
-      "sha256": "874aa1e94552cc904962c4a24abacd29e91767518f5ac791026c7dda428bcac9"
+      "bytes": 2333173,
+      "sha256": "f5947f9f2dfa545658937f0227df0eb8e26806686bb71be17cae51a125f87603"
     },
     "regions/ca.json": {
       "bytes": 708289,
-      "sha256": "1f8d06128606009ebe1bdb8352625d091c4ae2a730a7939d056518ae662586ea"
+      "sha256": "18f267024cc8f7d8023d837e7be7d0369f2ff77954d22cd890f4a27dc917a8b1"
     },
     "regions/ca.ndjson.gz": {
-      "bytes": 50345,
-      "sha256": "e5b60c962a81b2c46fb294ed3ae4a0485c45f3aa61893b1699e08d35e266e97a"
+      "bytes": 51237,
+      "sha256": "d1e570287e40515769b707824c7b8e40861ac54f54933f59fa65c7edfe544863"
     },
     "regions/mx.json": {
       "bytes": 61874,
-      "sha256": "6efc8717ff69af3a34aec13942ef6989bac9a8290c58176c87507464dd16effb"
+      "sha256": "da439574e24cea250fd0806ff355256e937c7d9b7ae07efb3c4a6d2708310608"
     },
     "regions/mx.ndjson.gz": {
-      "bytes": 5220,
-      "sha256": "e96859a543be4c5e7cd5399d160ab751f8b5ee4303b502a392062804114f1110"
+      "bytes": 5242,
+      "sha256": "416322fda8538edbe3801b3edf96e4ee3b616db44d86d5f25c9e09b026fbf40f"
     },
     "regions/am.json": {
-      "bytes": 71010,
-      "sha256": "c4c79b3991101e2d90038bac0ed592dace4727d1c9472994757404dd4e764ae5"
+      "bytes": 71018,
+      "sha256": "ec8402f399b09b0170583edf783e33d4e876e227a214da68e399349667b4f805"
     },
     "regions/am.ndjson.gz": {
-      "bytes": 5871,
-      "sha256": "38bb2c5c2e910fe865e927fbbcd1166fb6fbd2ec1b0f925e079f754dfa8d63ba"
+      "bytes": 5919,
+      "sha256": "504fce464e8a7b04d4ccb01fcc6ebee425baf1265a5528c917c01dae1b16855a"
     },
     "regions/nz.json": {
-      "bytes": 1754495,
-      "sha256": "65fe54312ca67d3d5c0525fbd458af0870495fd35461595d4cc96233a533594e"
+      "bytes": 1756109,
+      "sha256": "614b49ce3fbc5825f28b3ad267dd4517413a0bc6bcae878540e9e1ea88d065f3"
     },
     "regions/nz.ndjson.gz": {
-      "bytes": 131933,
-      "sha256": "89c29e2cd42042a4ac2ebef368ccd3e41483f3bee9e068920413e84942ba1b93"
+      "bytes": 140743,
+      "sha256": "d799bfc88c13edc610f732d04f5203d461bc44c995c0e9277d29f643b485674a"
     }
   }
 }

@@ -28,6 +28,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -47,6 +48,8 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 export const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const CACHE_TTL_SECONDS = 120;
+/** Highest commercial aerodrome on Earth is ~4,411 m; higher AWC values are feet-as-meters corruption. */
+const MAX_AIRPORT_ELEVATION_M = 4500;
 
 export function awcStationCacheKey(nativeId: string): string {
   return `awc/metar/${nativeId.trim().toUpperCase()}`;
@@ -79,7 +82,11 @@ export function parseAwcMetarEntry(raw: unknown): AwcParsedMetar | null {
   const country = inferRegionCode({ latitude, longitude });
   const name =
     typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name.trim() : icaoId;
-  const elevationM = finiteNumber(raw.elev);
+  const elevRaw = finiteNumber(raw.elev);
+  const elevationM =
+    elevRaw !== null && elevRaw <= MAX_AIRPORT_ELEVATION_M
+      ? plausibleElevationM(elevRaw)
+      : null;
 
   const station: CatalogueStation = {
     uid: formatStationUid('awc', icaoId),

@@ -37,6 +37,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -474,25 +475,39 @@ export interface SynopticParsedStation {
   readonly reading: Reading | null;
 }
 
-export function parseSynopticStationEntry(raw: unknown): SynopticParsedStation | null {
+export function parseSynopticStationEntry(
+  raw: unknown,
+  responseUnits?: Record<string, unknown> | null,
+): SynopticParsedStation | null {
   if (!isRecord(raw)) return null;
   const stid = typeof raw.STID === 'string' ? raw.STID.trim().toUpperCase() : '';
   if (!stid) return null;
 
   const latitude = finiteNumber(raw.LATITUDE ?? raw.latitude);
   const longitude = finiteNumber(raw.LONGITUDE ?? raw.longitude);
-  if (latitude === null || longitude === null || !validPosition({ latitude, longitude })) {
+  if (
+    latitude === null ||
+    longitude === null ||
+    !validPosition({ latitude, longitude }) ||
+    (latitude === 0 && longitude === 0)
+  ) {
     return null;
   }
 
-  const units = isRecord(raw.UNITS) ? raw.UNITS : null;
+  const units = isRecord(raw.UNITS) ? raw.UNITS : responseUnits ?? null;
   const elevRaw = finiteNumber(raw.ELEVATION ?? raw.elevation);
+  const elevUnit =
+    typeof units?.elevation === 'string' ? units.elevation.trim().toLowerCase() : null;
   const elevationM =
-    elevRaw === null
+    elevRaw === null || elevRaw <= -999 || Math.abs(elevRaw) >= 1e6
       ? null
-      : units?.elevation === 'm'
-        ? Math.round(elevRaw)
-        : Math.round(elevRaw * FEET_TO_METERS);
+      : plausibleElevationM(
+          Math.round(
+            elevUnit === 'm' || elevUnit === 'meter' || elevUnit === 'meters'
+              ? elevRaw
+              : elevRaw * FEET_TO_METERS,
+          ),
+        );
 
   const countryHint = typeof raw.COUNTRY === 'string' ? raw.COUNTRY.trim().toUpperCase() : null;
   const country = inferRegionCode({ latitude, longitude }, countryHint);
@@ -644,9 +659,10 @@ export function classifySynopticResponse(
     return { outcome: 'malformed', httpStatus, summaryCode, stations: [] };
   }
 
+  const responseUnits = isRecord(data.UNITS) ? data.UNITS : null;
   const stations: SynopticParsedStation[] = [];
   for (const row of data.STATION) {
-    const parsed = parseSynopticStationEntry(row);
+    const parsed = parseSynopticStationEntry(row, responseUnits);
     if (parsed) stations.push(parsed);
   }
   return {

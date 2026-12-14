@@ -1017,8 +1017,8 @@
       "recommendedPollSeconds": 60,
       "category": "synoptic",
       "place": "airport",
-      "landform": null,
-      "tpiM": null,
+      "landform": "flat",
+      "tpiM": 3,
       "aliases": [
         "iem:MX__ASOS:MMNL",
         "windsmobi:metar-MMNL"
@@ -1436,7 +1436,7 @@
       "category": "synoptic",
       "place": "airport",
       "landform": "flat",
-      "tpiM": 0,
+      "tpiM": -2,
       "aliases": [
         "iem:MX__ASOS:MMTO",
         "windsmobi:metar-MMTO"
