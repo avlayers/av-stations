@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  INITIAL_SEED_STATIONS,
+  assertAllowedUpstreamUrl,
+  campbellConfigFromCatalogue,
+  conaguaProvider,
   createProviderFetch, resolveEnvironment, fetchUpstreamText, memoryCache,
-  createStationFeedHandler, defineStationAdapter, loadStationCurrent,
+  createStationFeedHandler, defineStationAdapter,
+  loadAmbientStation,
+  loadConaguaStation,
+  loadHilltopStation,
+  loadHolfuyStation,
+  loadRealtimeTxtStation,
+  loadStationCurrent,
+  loadSynopticStation,
+  loadWeatherLinkStation,
+  loadWuPwsStation,
 } from '../dist/index.js';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -294,4 +307,214 @@ test('public adapter and handler entry points inject retries into upstream loade
   const handler = createStationFeedHandler({ stations: [station], environment });
   assert.equal((await handler(new Request('https://app.test/current?station=fixture'))).status, 200);
   assert.equal(calls, 6);
+});
+
+test('assertAllowedUpstreamUrl and providerFetch reject SSRF targets, IP literals, localhost and non-HTTPS origins', async () => {
+  const blockedUrls = [
+    'http://169.254.169.254/latest/meta-data/',
+    'https://169.254.169.254/latest/meta-data/',
+    'http://127.0.0.1/admin',
+    'https://127.0.0.1/admin',
+    'http://127.0.0.1:8080/status',
+    'https://[::1]/secret',
+    'https://[fe80::1]/secret',
+    'http://0x7f000001/',
+    'http://2130706433/',
+    'http://10.0.0.1/internal',
+    'https://localhost/secret',
+    'https://api.localhost/secret',
+    'https://metadata.google.internal/computeMetadata/v1/',
+    'https://printer.local/status',
+    'https://intranet/data',
+    'http://weather.test/insecure',
+    'http://www.findu.com:8080/cgi-bin/rawwx.cgi',
+    'file:///etc/passwd',
+    'https://user:pass@weather.test/secret',
+  ];
+
+  for (const url of blockedUrls) {
+    assert.throws(() => assertAllowedUpstreamUrl(url), `Expected ${url} to be rejected`);
+  }
+
+  // Legacy HTTP origins and public HTTPS hosts remain allowed.
+  assert.equal(
+    assertAllowedUpstreamUrl('http://www.findu.com/cgi-bin/rawwx.cgi').origin,
+    'http://www.findu.com',
+  );
+  assert.equal(
+    assertAllowedUpstreamUrl('http://odp.es.govt.nz/data.hts').origin,
+    'http://odp.es.govt.nz',
+  );
+  assert.equal(
+    assertAllowedUpstreamUrl('https://smn.conagua.gob.mx/data.json', {
+      allowedHosts: ['conagua.gob.mx', '.conagua.gob.mx'],
+    }).hostname,
+    'smn.conagua.gob.mx',
+  );
+  assert.throws(
+    () => assertAllowedUpstreamUrl('https://evil.example/data.json', { allowedHosts: ['.conagua.gob.mx'] }),
+    /not in the allowed host list/,
+  );
+
+  let networkCalls = 0;
+  const managed = fast(async () => {
+    networkCalls += 1;
+    return new Response('ok');
+  });
+  await assert.rejects(managed('http://169.254.169.254/latest/meta-data/'));
+  await assert.rejects(managed('http://127.0.0.1/'));
+  await assert.rejects(managed('https://localhost/'));
+  assert.equal(networkCalls, 0);
+});
+
+test('providerFetch defaults redirect to manual and rejects cross-origin 302 redirects on keyed requests', async () => {
+  const seenRedirects = [];
+  let calls = 0;
+  let cancelled = 0;
+  const managed = fast(async (_input, init) => {
+    calls += 1;
+    seenRedirects.push(init?.redirect);
+    return new Response(new ReadableStream({ cancel() { cancelled += 1; } }), {
+      status: 302,
+      headers: { location: 'https://evil.example/steal-key' },
+    });
+  });
+
+  await assert.rejects(
+    managed('https://api.synopticdata.com/v2/stations/latest?token=SECRET_TOKEN'),
+    /cross-origin redirect/i,
+  );
+  assert.equal(calls, 1);
+  assert.equal(cancelled, 1);
+  assert.deepEqual(seenRedirects, ['manual']);
+
+  // Keyed provider adapters fail closed on cross-origin 302 redirects without following them.
+  const baseStation = INITIAL_SEED_STATIONS[0];
+  const mkStation = (vendor, nativeId = 'test', locator = {}) => ({
+    ...baseStation,
+    uid: `${vendor}:${nativeId}`,
+    vendor,
+    nativeId,
+    locator,
+  });
+
+  const redirectCalls = [];
+  const redirectEnv = {
+    cache: memoryCache(),
+    now: () => new Date('2026-10-27T12:00:00Z'),
+    logger: () => {},
+    fetch: async (input, init) => {
+      redirectCalls.push({ url: String(input), redirect: init?.redirect });
+      return new Response('', {
+        status: 302,
+        headers: { location: 'https://attacker.example/leak' },
+      });
+    },
+  };
+
+  assert.equal(
+    (await loadSynopticStation({ station: mkStation('synoptic', 'KSEA'), token: 'secret-token' }, { environment: redirectEnv })).status,
+    'unavailable',
+  );
+  assert.equal(
+    (await loadWuPwsStation({ station: mkStation('wunderground', 'KTEST1'), apiKey: 'secret-wu-key' }, { environment: redirectEnv })).status,
+    'unavailable',
+  );
+  assert.equal(
+    (await loadHolfuyStation({ station: mkStation('holfuy', '1652'), password: 'secret-holfuy-pw' }, { environment: redirectEnv })).status,
+    'unavailable',
+  );
+  assert.equal(
+    (await loadAmbientStation(
+      { station: mkStation('ambient', 'AA:BB:CC:DD:EE:FF'), apiKey: 'secret-ambient-api', applicationKey: 'secret-ambient-app' },
+      { environment: redirectEnv },
+    )).status,
+    'unavailable',
+  );
+  assert.equal(redirectCalls.length, 4);
+  assert.ok(redirectCalls.every(entry => entry.redirect === 'manual'));
+});
+
+test('locator-driven adapters reject untrusted hostnames, IP literals and non-HTTPS URLs before fetching', async () => {
+  const baseStation = INITIAL_SEED_STATIONS[0];
+  const mkStation = (vendor, locator) => ({
+    ...baseStation,
+    uid: `${vendor}:ssrf-test`,
+    vendor,
+    nativeId: 'ssrf-test',
+    timeZone: 'Etc/UTC',
+    pageUrl: null,
+    locator,
+  });
+
+  let fetchCount = 0;
+  const env = {
+    cache: memoryCache(),
+    now: () => new Date('2026-10-27T12:00:00Z'),
+    logger: () => {},
+    fetch: async () => {
+      fetchCount += 1;
+      return new Response('{}');
+    },
+  };
+
+  // CONAGUA: untrusted host and metadata IP in locator.endpointUrl
+  for (const endpointUrl of [
+    'https://untrusted.example/ema.json',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://smn.conagua.gob.mx/ema.json',
+  ]) {
+    const st = mkStation('conagua', { endpointUrl });
+    assert.equal((await loadConaguaStation({ station: st }, { environment: env })).status, 'unavailable');
+    const cfg = conaguaProvider.toStationConfig(st);
+    assert.equal(cfg.vendor, 'custom');
+    assert.equal((await cfg.load({ environment: env, mode: 'current', historyHours: 1 })).reason, 'not_configured');
+  }
+
+  // Hilltop: untrusted host and metadata IP in locator.baseUrl
+  for (const baseUrl of [
+    'https://untrusted.example/data.hts',
+    'http://169.254.169.254/data.hts',
+    'http://127.0.0.1/data.hts',
+    'http://hilltop.gw.govt.nz/data.hts',
+  ]) {
+    const st = mkStation('hilltop', { baseUrl, siteName: 'TestSite' });
+    assert.equal((await loadHilltopStation({ station: st }, { environment: env })).status, 'unavailable');
+  }
+
+  // Campbell: IP literal, localhost and plain HTTP in locator.baseUrl
+  for (const baseUrl of [
+    'http://169.254.169.254/',
+    'http://127.0.0.1/',
+    'https://127.0.0.1/',
+    'https://localhost/',
+    'http://campbell.test/',
+  ]) {
+    const cfg = campbellConfigFromCatalogue(mkStation('campbell', { baseUrl, source: 'Loggernet:s1' }));
+    assert.equal(cfg.vendor, 'custom');
+    assert.equal((await cfg.load({ environment: env, mode: 'current', historyHours: 1 })).reason, 'not_configured');
+  }
+
+  // WeatherLink (unauthenticated): untrusted host and metadata IP in locator.endpointUrl
+  for (const endpointUrl of [
+    'https://untrusted.example/bulletin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://www.weatherlink.com/bulletin/data/test',
+  ]) {
+    const st = mkStation('weatherlink', { endpointUrl });
+    assert.equal((await loadWeatherLinkStation({ station: st }, { environment: env })).status, 'unavailable');
+  }
+
+  // realtime_txt: IP literal, localhost and plain HTTP in locator.realtimeUrl
+  for (const realtimeUrl of [
+    'http://169.254.169.254/realtime.txt',
+    'http://127.0.0.1/realtime.txt',
+    'https://localhost/realtime.txt',
+    'http://club.example/realtime.txt',
+  ]) {
+    const st = mkStation('realtime_txt', { realtimeUrl });
+    assert.equal((await loadRealtimeTxtStation({ station: st }, { environment: env })).status, 'unavailable');
+  }
+
+  assert.equal(fetchCount, 0, 'Disallowed locator URLs must never trigger network requests');
 });
