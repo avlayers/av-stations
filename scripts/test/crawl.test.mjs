@@ -12,6 +12,7 @@ import {
   loadKnownLaunches,
   selectVerificationSample,
 } from '../crawl-na.mjs';
+import { uploadCheckpoints } from '../sync-crawl-checkpoints.mjs';
 
 function station(id, country = 'US', overrides = {}) {
   return {
@@ -126,7 +127,7 @@ test('resume validates scope, seed revisions, and checkpoint records instead of 
   assert.equal(calls, 4);
 });
 
-test('failed or partial discovery never becomes a successful resume checkpoint', async t => {
+test('failed or partial discovery never becomes a successful resume checkpoint and blocks last-good upload', async t => {
   let calls = 0;
   const options = setup(t, async () => {
     calls += 1;
@@ -137,12 +138,22 @@ test('failed or partial discovery never becomes a successful resume checkpoint',
   const failed = await crawlCatalogue(options);
   assert.equal(failed.vendorRuns.windnerd.status, 'fallback');
   assert.equal(failed.totalStations, 1);
-  assert.equal(readdirSync(options.cache).length, 0);
+  assert.deepEqual(readdirSync(options.cache).filter(f => f !== RUN_STATE_FILE), []);
+  assert.ok(readdirSync(options.cache).includes(RUN_STATE_FILE));
+  assert.throws(
+    () => uploadCheckpoints({ checkpointsDir: options.cache, log: () => {} }),
+    /Refusing to overwrite last-good checkpoints\/stations-crawl\.tar\.gz.*windnerd/,
+  );
   const partial = await crawlCatalogue({ ...options, resume: true });
   assert.equal(partial.vendorRuns.windnerd.status, 'partial');
   assert.equal(partial.totalStations, 1);
   assert.equal(calls, 2);
-  assert.equal(readdirSync(options.cache).length, 0);
+  assert.deepEqual(readdirSync(options.cache).filter(f => f !== RUN_STATE_FILE), []);
+  assert.ok(readdirSync(options.cache).includes(RUN_STATE_FILE));
+  assert.throws(
+    () => uploadCheckpoints({ checkpointsDir: options.cache, log: () => {} }),
+    /Refusing to overwrite last-good checkpoints\/stations-crawl\.tar\.gz.*windnerd/,
+  );
 });
 
 test('invalid crawl options fail before invoking a provider or writing public checkpoints', async t => {
@@ -366,4 +377,71 @@ test('production stratified verification replaces the 40-row cliff and protects 
   assert.equal(outage.vendorRuns.windnerd.status, 'partial');
   assert.equal(outage.totalStations, 50);
   assert.equal(readFileSync(join(options.cache, checkpointFile), 'utf8'), savedGood);
+
+  // Unconfigured stations (status === 'not_configured') do not trip inconclusive/partial and are not pruned.
+  const unconfigured = await crawlCatalogue({
+    ...options,
+    loadFeed: async ({ stations }) => ({
+      stations: stations.map(cfg => ({ id: cfg.id, status: 'not_configured', reading: null })),
+    }),
+  });
+  assert.equal(unconfigured.vendorRuns.windnerd.status, 'ok');
+  assert.equal(unconfigured.totalStations, 50);
+
+  // Synoptic with only synopticCrawlToken (no synopticToken) passes crawl token to real loadStationFeed verification instead of reporting not_configured.
+  const synDir = mkdtempSync(join(tmpdir(), 'stations-synoptic-verify-'));
+  t.after(() => rmSync(synDir, { recursive: true, force: true }));
+  const seenVerifyUrls = [];
+  const synResult = await crawlCatalogue({
+    output: join(synDir, 'public'),
+    cache: join(synDir, 'private'),
+    providers: {
+      synoptic: {
+        discover: async () => [
+          station('KSEA', 'US', { uid: 'synoptic:KSEA', vendor: 'synoptic', nativeId: 'KSEA', locator: { stid: 'KSEA' } }),
+        ],
+      },
+    },
+    vendors: ['synoptic'],
+    regions: ['US'],
+    launches: [],
+    seeds: [],
+    credentials: { synopticCrawlToken: 'crawl-only-token' },
+    verify: true,
+    environment: {
+      now: () => new Date('2026-10-26T12:00:00Z'),
+      cache: memoryCache(),
+      logger: () => {},
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async input => {
+          seenVerifyUrls.push(String(input));
+          return new Response(
+            JSON.stringify({
+              SUMMARY: { RESPONSE_CODE: 1, RESPONSE_MESSAGE: 'OK' },
+              STATION: [
+                {
+                  STID: 'KSEA',
+                  NAME: 'Seattle Tacoma',
+                  LATITUDE: '47.45',
+                  LONGITUDE: '-122.30',
+                  OBSERVATIONS: {
+                    wind_speed_value_1: { value: 4.5, date_time: '2026-10-26T11:55:00Z' },
+                    wind_direction_value_1: { value: 180, date_time: '2026-10-26T11:55:00Z' },
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      }),
+    },
+    log: () => {},
+  });
+  assert.equal(synResult.vendorRuns.synoptic.status, 'ok');
+  assert.equal(synResult.totalStations, 1);
+  assert.equal(seenVerifyUrls.length, 1);
+  assert.ok(seenVerifyUrls[0].includes('token=crawl-only-token'));
 });

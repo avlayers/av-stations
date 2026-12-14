@@ -302,26 +302,52 @@ export async function verifyDiscoveredStations(
   });
   const failedIds = new Set();
   const staleIds = new Set();
+  const notConfiguredIds = new Set();
   for (const st of feed.stations) {
-    if (st.status !== 'ok' || !st.reading) {
+    if (st.status === 'not_configured') {
+      notConfiguredIds.add(st.id);
+    } else if (st.status !== 'ok' || !st.reading) {
       failedIds.add(st.id);
     } else if (!isRecentObservation(st.reading.observedAt, nowMs)) {
       staleIds.add(st.id);
     }
   }
+  const verifiableCount = sample.length - notConfiguredIds.size;
+  if (verifiableCount <= 0) {
+    return {
+      stations: discovered,
+      verifiedCount: 0,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: false,
+    };
+  }
   const inconclusive =
-    failedIds.size === sample.length ||
-    (sample.length >= 4 && failedIds.size / sample.length >= 0.5);
+    failedIds.size === verifiableCount ||
+    (verifiableCount >= 4 && failedIds.size / verifiableCount >= 0.5);
   if (inconclusive) {
-    return { stations: discovered, verifiedCount: sample.length, prunedCount: 0, inconclusive: true };
+    return {
+      stations: discovered,
+      verifiedCount: verifiableCount,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: true,
+    };
   }
   const deadIds = new Set([...failedIds, ...staleIds]);
   if (deadIds.size === 0) {
-    return { stations: discovered, verifiedCount: sample.length, prunedCount: 0, inconclusive: false };
+    return {
+      stations: discovered,
+      verifiedCount: verifiableCount,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: false,
+    };
   }
   return {
     stations: discovered.filter(station => !deadIds.has(station.uid)),
-    verifiedCount: sample.length,
+    verifiedCount: verifiableCount,
+    skippedUnconfigured: notConfiguredIds.size,
     prunedCount: deadIds.size,
     inconclusive: false,
   };
@@ -544,9 +570,15 @@ export async function crawlCatalogue(options = {}) {
       }
       if (shouldVerify && status === 'ok' && discovered.length > 0) {
         const seedIds = new Set(seeds.filter(station => station.vendor === vendor).map(station => station.uid));
+        const verifyCredentials =
+          vendor === 'synoptic' &&
+          credentials?.synopticCrawlToken?.trim() &&
+          !credentials?.synopticToken?.trim()
+            ? { ...credentials, synopticToken: credentials.synopticCrawlToken.trim() }
+            : credentials;
         const verification = await verifyDiscoveredStations(discovered, {
           seedIds,
-          credentials,
+          credentials: verifyCredentials,
           environment: baseEnvironment,
           loadFeed,
           maxSample: verifySampleSize,
@@ -566,18 +598,16 @@ export async function crawlCatalogue(options = {}) {
         );
         delete runState.failedVendors[vendor];
       } else {
-        if (priorCheckpoint) {
-          runState.failedVendors[vendor] = {
-            scopeKey,
-            status,
-            failedAt: generatedAt,
-            diagnostics,
-          };
-          if (options.carryForward && priorCheckpoint.stations.length > 0) {
-            discovered = priorCheckpoint.stations;
-            sourceGeneratedAt = priorCheckpoint.generatedAt;
-            carriedForward = true;
-          }
+        runState.failedVendors[vendor] = {
+          scopeKey,
+          status,
+          failedAt: generatedAt,
+          diagnostics,
+        };
+        if (priorCheckpoint && options.carryForward && priorCheckpoint.stations.length > 0) {
+          discovered = priorCheckpoint.stations;
+          sourceGeneratedAt = priorCheckpoint.generatedAt;
+          carriedForward = true;
         }
       }
     }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
@@ -263,4 +263,11 @@ test('publication gates block single-region US state-group loss, low launchesInd
   });
   assert.equal(lowLaunches.ok, false);
   assert.ok(lowLaunches.failures.some(msg => msg.includes('launchesIndexed is 0, below required floor 1200')));
+});
+
+test('catalogue.yml enables --carry-forward on scheduled runs and never overwrites last-good checkpoints on failure', () => {
+  const workflow = readFileSync(resolve(import.meta.dirname, '../../.github/workflows/catalogue.yml'), 'utf8');
+  assert.match(workflow, /github\.event_name == 'schedule' \|\| inputs\.carry_forward == true/);
+  assert.doesNotMatch(workflow, /inputs\.carry_forward != false/);
+  assert.doesNotMatch(workflow, /if:\s*always\(\)\s*\n\s*run:\s*node scripts\/sync-crawl-checkpoints\.mjs --upload\b/);
 });
