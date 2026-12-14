@@ -12,6 +12,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -70,7 +71,7 @@ export function parseWindSpionEntry(raw: unknown): WindSpionParsedEntry | null {
     (typeof raw.name === 'string' && raw.name.trim()) ||
     (typeof raw.title === 'string' && raw.title.trim()) ||
     `WindSpion ${nativeId}`;
-  const elevationM = finiteNumber(raw.alt ?? raw.elevation ?? raw.h);
+  const elevationM = plausibleElevationM(finiteNumber(raw.alt ?? raw.elevation ?? raw.h));
   const pageUrl = typeof raw.url === 'string' && raw.url.startsWith('http') ? raw.url : null;
 
   const station: CatalogueStation = {

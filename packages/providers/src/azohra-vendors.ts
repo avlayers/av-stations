@@ -20,11 +20,13 @@ import { fetchUpstreamStream, fetchUpstreamText } from '@azohra/meteo.station/se
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
+  REGIONS,
   containsPoint,
   coverageForRegions,
   coversPoint,
@@ -53,8 +55,14 @@ export function filterCatalogueStations(
   const regionSet = new Set(regions);
   const coverage = coverageForRegions(regions);
   return stations.filter(station => {
+    if (station.latitude === 0 && station.longitude === 0) return false;
     if (options.bounds && !containsPoint(options.bounds, station)) return false;
-    if (station.country !== null) return regionSet.has(station.country);
+    if (station.country !== null) {
+      return (
+        regionSet.has(station.country) &&
+        coversPoint(REGIONS[station.country].coverage, station)
+      );
+    }
     // Coverage is only a coarse discovery filter; it does not assign a country.
     return coversPoint(coverage, station);
   });
@@ -366,6 +374,8 @@ async function probeWindnerdStationInit(
         const loc = parseWindnerdLiveLocation(rawJson.location);
         if (!loc || loc.latitude === null || loc.longitude === null) return null;
         if (!validPosition({ latitude: loc.latitude, longitude: loc.longitude })) return null;
+        if (loc.latitude === 0 && loc.longitude === 0) return null;
+        const elevationM = plausibleElevationM(loc.altitudeM);
         const country = inferRegionCode(
           { latitude: loc.latitude, longitude: loc.longitude },
           countryHint,
@@ -383,7 +393,7 @@ async function probeWindnerdStationInit(
           name,
           latitude: loc.latitude,
           longitude: loc.longitude,
-          elevationM: loc.altitudeM,
+          elevationM,
           country,
           region: null,
           timeZone: loc.timeZone,
@@ -393,7 +403,7 @@ async function probeWindnerdStationInit(
           capabilities: {
             gustLull: true,
             temperature: true,
-            conditions: loc.altitudeM !== null,
+            conditions: elevationM !== null,
             history: true,
             live: true,
             battery: true,

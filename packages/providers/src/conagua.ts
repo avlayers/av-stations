@@ -26,6 +26,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -81,7 +82,7 @@ export function parseConaguaEmasCatalogue(text: string): CatalogueStation[] {
       typeof row.nombre === 'string' && row.nombre.trim()
         ? row.nombre.trim()
         : `CONAGUA EMA ${nativeId}`;
-    const elevationM = finiteNumber(row.altitud ?? row.elevation);
+    const elevationM = plausibleElevationM(finiteNumber(row.altitud ?? row.elevation));
 
     stations.push({
       uid: formatStationUid('conagua', nativeId),

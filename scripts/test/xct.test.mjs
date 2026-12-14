@@ -826,6 +826,7 @@ test('XCTrack sanitizes 1e38 elevation sentinels, guards 2D altGps:0, resets alt
   const page = await browser({
     search: '?lat=40.33&lng=44.73&alt=1400',
     stations: [sentinel, low, high],
+    catalogueStations: [{ ...sentinel, elevationM: null }, low, high],
   });
   const sentinelTile = page.tiles().find(tile => tile.id === 'synoptic:45190');
   const lowTile = page.tiles().find(tile => tile.id === 'holfuy:1');

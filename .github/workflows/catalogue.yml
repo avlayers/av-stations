@@ -85,6 +85,7 @@ jobs:
           pnpm catalogue:crawl
           --regions=US,CA,MX,AM,NZ
           --require-launches
+          --annotate-terrain
           ${{ (github.event_name == 'schedule' || inputs.carry_forward == true) && '--carry-forward' || '' }}
           ${{ inputs.resume == true && '--resume' || '' }}
         env:

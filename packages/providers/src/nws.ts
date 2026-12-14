@@ -25,6 +25,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -124,7 +125,7 @@ export function parseNwsStationsCollection(text: string, stateHint?: string): Ca
 
     const country = inferRegionCode({ latitude, longitude }, 'US');
     const elevBlock = parseQuantitativeValue(props.elevation);
-    const elevationM = elevBlock ? Math.round(elevBlock.value) : null;
+    const elevationM = elevBlock ? plausibleElevationM(Math.round(elevBlock.value)) : null;
     const tz =
       typeof props.timeZone === 'string' && props.timeZone.trim()
         ? props.timeZone.trim()

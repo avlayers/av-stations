@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { createProviderFetch, memoryCache, openWindMapProvider, synopticProvider } from '@stations/providers';
+import { annotateTerrain, sampleElevation } from '../annotate-terrain.mjs';
 import {
   RUN_STATE_FILE,
   crawlCatalogue,
   loadKnownLaunches,
   selectVerificationSample,
 } from '../crawl-na.mjs';
+import { evaluatePublicationGates } from '../publication-gates.mjs';
 import { uploadCheckpoints } from '../sync-crawl-checkpoints.mjs';
 
 function station(id, country = 'US', overrides = {}) {
@@ -48,6 +50,8 @@ test('crawl applies curated short names and fill-only place fields from the over
     }),
     station('elevated', 'AM', {
       name: 'Already Elevated',
+      latitude: 40.79,
+      longitude: 43.85,
       elevationM: 1689,
       region: 'Shirak',
     }),
@@ -486,4 +490,102 @@ test('non-fatal per-entry parse skips in openwindmap keep status ok and do not m
   assert.equal(result.vendorRuns.openwindmap.status, 'ok');
   assert.ok(result.vendorRuns.openwindmap.diagnostics.some(d => d.kind === 'entry_skip'));
   assert.equal(readdirSync(join(directory, 'private')).includes(RUN_STATE_FILE), false);
+});
+
+test('annotateTerrain rejects Terrarium nodata, excludes marine buoys, and reuses unchanged entries incrementally', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'stations-terrain-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const outPath = join(dir, 'landforms.json');
+
+  // Nodata pixel RGB(0, 0, 0) decodes to -32768 and must return null
+  const nodataTile = { width: 256, channels: 3, pixels: Buffer.alloc(256 * 256 * 3, 0) };
+  assert.equal(sampleElevation(nodataTile, 40.0, -105.0), null);
+
+  // Constant 1000 m tile: 1000 + 32768 = 33768 = 131 * 256 + 232
+  const flatTile = { width: 256, channels: 3, pixels: Buffer.alloc(256 * 256 * 3) };
+  for (let i = 0; i < flatTile.pixels.length; i += 3) {
+    flatTile.pixels[i] = 131;
+    flatTile.pixels[i + 1] = 232;
+    flatTile.pixels[i + 2] = 0;
+  }
+
+  let tileReads = 0;
+  const readTile = async () => {
+    tileReads += 1;
+    return flatTile;
+  };
+
+  const landStation = station('land1', 'US', { latitude: 40.0, longitude: -105.0, elevationM: null });
+  const marineBuoy = station('buoy1', 'US', {
+    uid: 'ndbc:41048',
+    vendor: 'ndbc',
+    nativeId: '41048',
+    category: 'marine',
+    latitude: 31.878,
+    longitude: -69.722,
+    elevationM: null,
+  });
+
+  const first = await annotateTerrain({
+    stations: [landStation, marineBuoy],
+    outPath,
+    incremental: false,
+    readTile,
+    log: () => {},
+  });
+  assert.equal(first.skippedMarine, 1);
+  assert.ok(first.document.stations['windnerd:land1']);
+  assert.equal(first.document.stations['ndbc:41048'], undefined);
+  assert.equal(first.document.stations['windnerd:land1'].latitude, 40);
+  assert.equal(first.document.stations['windnerd:land1'].longitude, -105);
+  assert.equal(first.document.stations['windnerd:land1'].elevationM, 1000);
+  assert.ok(tileReads > 0);
+
+  // Incremental run with unchanged station fetches 0 tiles
+  tileReads = 0;
+  const second = await annotateTerrain({
+    stations: [landStation, marineBuoy],
+    outPath,
+    incremental: true,
+    readTile,
+    log: () => {},
+  });
+  assert.equal(second.reusedCount, 1);
+  assert.equal(second.computedCount, 0);
+  assert.equal(tileReads, 0);
+
+  // Moving the station > 250 m invalidates the cached sample and re-fetches
+  const movedStation = { ...landStation, latitude: 40.05, longitude: -105.0 };
+  const third = await annotateTerrain({
+    stations: [movedStation],
+    outPath,
+    incremental: true,
+    readTile,
+    log: () => {},
+  });
+  assert.equal(third.reusedCount, 0);
+  assert.equal(third.computedCount, 1);
+  assert.equal(third.document.stations['windnerd:land1'].latitude, 40.05);
+  assert.ok(tileReads > 0);
+});
+
+test('crawlCatalogue and publication gates flag >50 km station relocations', async t => {
+  const baselineStation = station('C4629', 'US', { latitude: 41.4, longitude: -81.7 });
+  const movedStation = station('C4629', 'US', { latitude: 40.76, longitude: -111.89 });
+
+  const options = setup(t, async () => [movedStation]);
+  options.previousStations = [baselineStation];
+  const manifest = await crawlCatalogue(options);
+  assert.equal(manifest.relocatedStations?.length, 1);
+  assert.equal(manifest.relocatedStations[0].uid, 'windnerd:C4629');
+  assert.ok(manifest.relocatedStations[0].distanceKm > 2500);
+
+  const report = evaluatePublicationGates({
+    candidate: { stations: [movedStation] },
+    baseline: { stations: [baselineStation] },
+    minStations: 1,
+  });
+  assert.equal(report.relocatedStations.length, 1);
+  assert.equal(report.relocatedStations[0].uid, 'windnerd:C4629');
+  assert.ok(report.warnings.some(w => w.includes('relocated > 50 km')));
 });

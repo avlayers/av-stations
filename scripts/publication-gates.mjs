@@ -3,10 +3,12 @@
  * total counts, per-vendor counts, per-region counts, US state-group counts,
  * `launchesIndexed`, and 10 km launch coverage.
  */
+import { detectStationRelocations } from '@stations/contracts';
 import { SYNOPTIC_US_STATE_BATCHES } from '@stations/providers';
 
 export const DEFAULT_MIN_LAUNCHES_INDEXED = 1_200;
 export const DEFAULT_LAUNCH_COVERAGE_KM = 10;
+export const DEFAULT_MAX_RELOCATION_KM = 50;
 
 export const US_STATE_GROUPS = SYNOPTIC_US_STATE_BATCHES.map((states, index) => ({
   id: `us-batch-${index}`,
@@ -89,6 +91,7 @@ export function evaluatePublicationGates({
   minLaunchCoverageRatio = 0.9,
   protectedLaunchSlugs = [],
   launchCoverageKm = DEFAULT_LAUNCH_COVERAGE_KM,
+  maxRelocationKm = DEFAULT_MAX_RELOCATION_KM,
 } = {}) {
   const candidateMetrics = summarizeCatalogueMetrics(candidate, { launchCoverageKm });
   const baselineMetrics = baseline
@@ -274,12 +277,24 @@ export function evaluatePublicationGates({
     }
   }
 
+  const relocatedStations =
+    Array.isArray(baseline?.stations) && Array.isArray(candidate?.stations)
+      ? detectStationRelocations(baseline.stations, candidate.stations, maxRelocationKm)
+      : [];
+  if (relocatedStations.length > 0) {
+    warnings.push(
+      `${relocatedStations.length} station(s) relocated > ${maxRelocationKm} km vs baseline ` +
+        `(e.g. ${relocatedStations.slice(0, 5).map(r => `${r.uid} (${r.distanceKm} km)`).join(', ')})`,
+    );
+  }
+
   return {
     ok: failures.length === 0,
     degraded: degradedVendors.length > 0,
     failures,
     warnings,
     degradedVendors,
+    relocatedStations,
     vendorDiffs,
     regionDiffs,
     usStateGroupDiffs,
@@ -289,6 +304,7 @@ export function evaluatePublicationGates({
       launchesIndexed: manifest?.launchesIndexed ?? null,
       candidateLaunchesCovered10Km: candidateMetrics.launchesCovered10Km,
       baselineLaunchesCovered10Km: baselineMetrics?.launchesCovered10Km ?? null,
+      relocatedStationsCount: relocatedStations.length,
     },
   };
 }
@@ -346,6 +362,19 @@ export function formatPublicationSummaryMarkdown(report, { title = 'Catalogue Pu
       lines.push(
         `- **${item.vendor}**: \`${item.status}\`${item.carriedForward ? ` (carried forward from \`${item.sourceGeneratedAt}\`)` : ''}${diagSummary ? ` — ${diagSummary}` : ''}`,
       );
+    }
+    lines.push('');
+  }
+
+  if (Array.isArray(report.relocatedStations) && report.relocatedStations.length > 0) {
+    lines.push('### Relocated Stations (> 50 km)');
+    for (const item of report.relocatedStations.slice(0, 20)) {
+      lines.push(
+        `- **${item.uid}**: moved ${item.distanceKm} km from (${item.previousLatitude}, ${item.previousLongitude}) to (${item.latitude}, ${item.longitude})`,
+      );
+    }
+    if (report.relocatedStations.length > 20) {
+      lines.push(`- … and ${report.relocatedStations.length - 20} more`);
     }
     lines.push('');
   }
