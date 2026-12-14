@@ -405,6 +405,7 @@ function readValidCheckpoint(checkpointFile, vendor, vendorScope) {
           stations: parsed,
           generatedAt: cached.generatedAt,
           status: cached.status ?? 'ok',
+          ledger: cached.ledger ?? null,
         };
       }
     }
@@ -546,10 +547,12 @@ export async function crawlCatalogue(options = {}) {
     let sourceGeneratedAt = generatedAt;
     let status = options.offline ? 'offline' : 'ok';
     let carriedForward = false;
+    let discoveryLedger = null;
     const diagnostics = [];
     if (options.resume && priorCheckpoint && !hasPendingFailure) {
       discovered = priorCheckpoint.stations;
       sourceGeneratedAt = priorCheckpoint.generatedAt;
+      discoveryLedger = priorCheckpoint.ledger ?? null;
       status = 'resumed';
     }
     if (discovered === null) {
@@ -561,8 +564,17 @@ export async function crawlCatalogue(options = {}) {
         },
       };
       try {
-        discovered = await providers[vendor].discover({ regions, seeds, launches, credentials,
-          includeRemoteDiscovery: !options.offline, environment });
+        discovered = await providers[vendor].discover({
+          regions,
+          seeds,
+          launches,
+          credentials,
+          includeRemoteDiscovery: !options.offline,
+          environment,
+          onDiscoveryLedger(ledger) {
+            discoveryLedger = ledger;
+          },
+        });
         if (!Array.isArray(discovered)) throw new Error('Provider returned a non-array catalogue');
       } catch (error) {
         status = 'fallback';
@@ -581,6 +593,8 @@ export async function crawlCatalogue(options = {}) {
         status = 'partial';
       }
       discovered = parsed.filter(Boolean);
+      // Holfuy intentionally retains all global free-flight stations (outside the 5
+      // crawl target regions) with validated ISO-3166-1 alpha-2 country codes.
       const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && options.globalHolfuy !== false;
       if (!isGlobalHolfuy) {
         discovered = filterCatalogueStations(discovered, { regions });
@@ -607,10 +621,22 @@ export async function crawlCatalogue(options = {}) {
           discovered = verification.stations;
         }
       }
+      const fallbackMode = options.offline
+        ? 'seeded-only'
+        : (providers[vendor].discoveryMode ?? 'enumerated');
+      const resolvedLedger = discoveryLedger ?? {
+        discoveryMode: fallbackMode,
+        expectedQueries: fallbackMode === 'seeded-only' || fallbackMode === 'disabled' ? 0 : 1,
+        completedQueries:
+          fallbackMode === 'seeded-only' || fallbackMode === 'disabled' || status === 'fallback'
+            ? 0
+            : 1,
+      };
+      discoveryLedger = resolvedLedger;
       if (status === 'ok' || status === 'offline') {
         writeAtomic(
           checkpointFile,
-          `${JSON.stringify({ scope: vendorScope, vendor, status, generatedAt, stations: discovered })}\n`,
+          `${JSON.stringify({ scope: vendorScope, vendor, status, generatedAt, ledger: resolvedLedger, stations: discovered })}\n`,
           0o600,
         );
         delete runState.failedVendors[vendor];
@@ -624,11 +650,13 @@ export async function crawlCatalogue(options = {}) {
         if (priorCheckpoint && options.carryForward && priorCheckpoint.stations.length > 0) {
           discovered = priorCheckpoint.stations;
           sourceGeneratedAt = priorCheckpoint.generatedAt;
+          discoveryLedger = priorCheckpoint.ledger ?? discoveryLedger;
           carriedForward = true;
         }
       }
     }
     // Re-apply scope even after resume; never infer political boundaries from rectangles.
+    // Holfuy intentionally retains global free-flight stations with ISO-2 country codes.
     const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && options.globalHolfuy !== false;
     const scoped = isGlobalHolfuy ? discovered : filterCatalogueStations(discovered, { regions });
     const stations = scoped.map(station => {
@@ -645,9 +673,24 @@ export async function crawlCatalogue(options = {}) {
     // takes precedence over an aggregator regardless of crawl order.
     vendorBatches.push(scoped);
     vendorCounts[vendor] = stations.length;
+    const defaultMode = options.offline
+      ? 'seeded-only'
+      : (providers[vendor].discoveryMode ?? 'enumerated');
+    const finalLedger = discoveryLedger ?? {
+      discoveryMode: defaultMode,
+      expectedQueries: defaultMode === 'seeded-only' || defaultMode === 'disabled' ? 0 : 1,
+      completedQueries:
+        defaultMode === 'seeded-only' || defaultMode === 'disabled' || status === 'fallback'
+          ? 0
+          : 1,
+    };
     vendorRuns[vendor] = {
       status,
       sourceGeneratedAt,
+      discoveryMode: finalLedger.discoveryMode,
+      expectedQueries: finalLedger.expectedQueries,
+      completedQueries: finalLedger.completedQueries,
+      ...(finalLedger.byRegion ? { regions: finalLedger.byRegion } : {}),
       ...(carriedForward ? { carriedForward: true } : {}),
       diagnostics,
     };

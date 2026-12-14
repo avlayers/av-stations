@@ -30,6 +30,9 @@ export {
 
 export type {
   DiscoverOptions,
+  DiscoveryLedgerReport,
+  DiscoveryMode,
+  DiscoveryRegionLedger,
   ProviderCredentials,
   StationNetworkProvider,
 } from './types.ts';
@@ -70,6 +73,7 @@ export {
   HOLFUY_WIDGET_JSON_URL,
   holfuyProvider,
   loadHolfuyStation,
+  normalizeHolfuyCountry,
   parseHolfuyObservation,
   parseHolfuyStationsList,
   parseHolfuyWeatherPageHtml,

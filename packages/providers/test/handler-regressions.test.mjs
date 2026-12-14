@@ -341,3 +341,33 @@ test('catalogue loader rejection returns 503 JSON with CORS, no-store and nosnif
   assert.equal(head.headers.get('Cache-Control'), 'no-store');
   assert.equal(await head.text(), '');
 });
+
+test('catalogue country filter accepts any valid ISO-2 country code (e.g. CH, US,NZ) and rejects invalid codes', async () => {
+  const handler = createStationsApiHandler({
+    catalogue: catalogue([
+      station('101', { uid: 'holfuy:101', vendor: 'holfuy', nativeId: '101', country: 'CH', latitude: 46.68, longitude: 7.86 }),
+      station('102', { uid: 'holfuy:102', vendor: 'holfuy', nativeId: '102', country: 'FR', latitude: 45.9, longitude: 6.13 }),
+      station('103', { uid: 'holfuy:103', vendor: 'holfuy', nativeId: '103', country: 'NZ', latitude: -44.93, longitude: 168.73 }),
+      station('104', { uid: 'holfuy:104', vendor: 'holfuy', nativeId: '104', country: 'US', latitude: 47.5, longitude: -122.0 }),
+    ]),
+    basePath: '/api/stations',
+  });
+
+  const chRes = await handler(request('catalogue?country=CH'));
+  assert.equal(chRes.status, 200);
+  assert.deepEqual((await chRes.json()).stations.map(s => s.uid), ['holfuy:101']);
+
+  const lowerRes = await handler(request('catalogue?country=ch'));
+  assert.equal(lowerRes.status, 200);
+  assert.deepEqual((await lowerRes.json()).stations.map(s => s.uid), ['holfuy:101']);
+
+  const multiRes = await handler(request('catalogue?country=US,NZ'));
+  assert.equal(multiRes.status, 200);
+  assert.deepEqual(
+    (await multiRes.json()).stations.map(s => s.uid).sort(),
+    ['holfuy:103', 'holfuy:104'],
+  );
+
+  assert.equal((await handler(request('catalogue?country=USA'))).status, 400);
+  assert.equal((await handler(request('catalogue?country=12'))).status, 400);
+});

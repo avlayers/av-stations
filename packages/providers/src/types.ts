@@ -20,6 +20,21 @@ export interface ProviderCredentials {
   readonly ambientApplicationKey?: string;
 }
 
+export type DiscoveryMode = 'enumerated' | 'launch-probed' | 'seeded-only' | 'disabled';
+
+export interface DiscoveryRegionLedger {
+  readonly discoveryMode: DiscoveryMode;
+  readonly expectedQueries: number;
+  readonly completedQueries: number;
+}
+
+export interface DiscoveryLedgerReport {
+  readonly discoveryMode: DiscoveryMode;
+  readonly expectedQueries: number;
+  readonly completedQueries: number;
+  readonly byRegion?: Readonly<Partial<Record<RegionCode, DiscoveryRegionLedger>>>;
+}
+
 export interface DiscoverOptions {
   readonly regions?: readonly RegionCode[];
   readonly bounds?: Bounds;
@@ -28,11 +43,13 @@ export interface DiscoverOptions {
   readonly credentials?: ProviderCredentials;
   readonly includeRemoteDiscovery?: boolean;
   readonly environment?: ServerEnvironment;
+  readonly onDiscoveryLedger?: (ledger: DiscoveryLedgerReport) => void;
 }
 
 export interface StationNetworkProvider {
   readonly vendor: StationVendor;
   readonly coverage: Coverage;
+  readonly discoveryMode?: DiscoveryMode;
   discover(options?: DiscoverOptions): Promise<CatalogueStation[]>;
   toStationConfig(
     station: CatalogueStation,

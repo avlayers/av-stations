@@ -3,6 +3,15 @@ import { coversPoint, validPosition, type Bounds, type Coverage, type Position }
 export const REGION_CODES = ['US', 'CA', 'MX', 'AM', 'NZ'] as const;
 export type RegionCode = (typeof REGION_CODES)[number];
 
+/** Uppercase ISO-3166-1 alpha-2 country code (e.g. "US", "CH", "FR", "NZ"). */
+export type CountryCode = string;
+
+export const COUNTRY_CODE_RE = /^[A-Z]{2}$/;
+
+export function isCountryCode(value: unknown): value is CountryCode {
+  return typeof value === 'string' && COUNTRY_CODE_RE.test(value);
+}
+
 export const NORTH_AMERICA_REGIONS: readonly RegionCode[] = ['US', 'CA', 'MX'];
 export const INITIAL_SCOPE_REGIONS: readonly RegionCode[] = ['US', 'CA', 'MX', 'AM', 'NZ'];
 
@@ -123,6 +132,23 @@ export function inferRegionCode(point: Position, declaredCountry?: string | null
   const normalized = declaredCountry?.trim().toUpperCase();
   if (!isRegionCode(normalized)) return null;
   return coversPoint(REGIONS[normalized].coverage, point) ? normalized : null;
+}
+
+/**
+ * Resolves a validated ISO-3166-1 alpha-2 country code from trusted upstream or
+ * curated metadata. For crawl target regions (`REGION_CODES`), verifies that the
+ * coordinates fall inside the region's coarse coverage; for other valid ISO-2
+ * codes (e.g. global free-flight stations), preserves the code when the position
+ * is valid and non-zero.
+ */
+export function inferCountryCode(point: Position, declaredCountry?: string | null): CountryCode | null {
+  if (!validPosition(point) || (point.latitude === 0 && point.longitude === 0)) return null;
+  const normalized = declaredCountry?.trim().toUpperCase();
+  if (!isCountryCode(normalized)) return null;
+  if (isRegionCode(normalized)) {
+    return coversPoint(REGIONS[normalized].coverage, point) ? normalized : null;
+  }
+  return normalized;
 }
 
 export function inRegion(code: RegionCode, point: Position, declaredCountry?: string | null): boolean {
