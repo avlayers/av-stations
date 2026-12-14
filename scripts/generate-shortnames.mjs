@@ -529,14 +529,18 @@ function resolveSelection(stations, regionsArg) {
   }
   return {
     countries: [...countries].sort(),
+    explicitRegions: [...explicitRegions].sort(),
     regions: [...subRegions].sort(),
     includeUnscoped: countries.size > 0,
   };
 }
 
-function stationMatchesSelection(station, { countries, regions, includeUnscoped }) {
+function stationMatchesSelection(
+  station,
+  { countries, explicitRegions = [], includeUnscoped },
+) {
   const countrySet = new Set(countries);
-  const regionSet = new Set(regions);
+  const explicitRegionSet = new Set(explicitRegions);
   if (station.country && countrySet.has(station.country)) {
     return true;
   }
@@ -544,7 +548,7 @@ function stationMatchesSelection(station, { countries, regions, includeUnscoped 
     station.country &&
     COUNTRY_TARGETS.has(station.country) &&
     station.region &&
-    regionSet.has(station.region)
+    explicitRegionSet.has(station.region)
   ) {
     return true;
   }
@@ -568,11 +572,19 @@ function stationMatchesSelection(station, { countries, regions, includeUnscoped 
   return false;
 }
 
-function chunkStationsByRegion(stations, regions, { countries = [], includeUnscoped = false } = {}) {
+function chunkStationsByRegion(
+  stations,
+  regions,
+  { countries = [], explicitRegions, includeUnscoped = false } = {},
+) {
   const selection =
     countries.length > 0
-      ? { countries, regions, includeUnscoped }
-      : { countries: [], regions, includeUnscoped };
+      ? {
+          countries,
+          explicitRegions: explicitRegions ?? [],
+          includeUnscoped,
+        }
+      : { countries: [], explicitRegions: explicitRegions ?? regions, includeUnscoped };
   const chunks = new Map();
   for (const station of stations) {
     const matched =
@@ -619,9 +631,13 @@ export function generateRegionChunk(stations) {
 export async function generateShortNamesForRegions(
   stations,
   regions,
-  { concurrency = 8, countries = [], includeUnscoped = false } = {},
+  { concurrency = 8, countries = [], explicitRegions, includeUnscoped = false } = {},
 ) {
-  const chunks = chunkStationsByRegion(stations, regions, { countries, includeUnscoped });
+  const chunks = chunkStationsByRegion(stations, regions, {
+    countries,
+    explicitRegions,
+    includeUnscoped,
+  });
   const regionList = [...chunks.keys()];
   const results = [];
   for (let i = 0; i < regionList.length; i += concurrency) {
@@ -672,6 +688,7 @@ export async function generateShortNameOverrides(
   const proposedAll = await generateShortNamesForRegions(stations, selection.regions, {
     concurrency,
     countries: selection.countries,
+    explicitRegions: selection.explicitRegions,
     includeUnscoped: selection.includeUnscoped,
   });
 

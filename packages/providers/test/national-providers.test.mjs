@@ -562,3 +562,35 @@ test('CWOP discovery raises hub cnt to 30 and adds launch-centered probes for un
   assert.equal(ledger?.discoveryMode, 'launch-probed');
   assert.equal(ledger?.completedQueries, ledger?.expectedQueries);
 });
+
+test('Weather Underground discovery reports seeded-only 0/0 ledger when wuApiKey is missing', async () => {
+  const { wundergroundProvider } = await import('../dist/index.js');
+  let fetches = 0;
+  let ledger = null;
+  await wundergroundProvider.discover({
+    regions: ['US', 'AM'],
+    includeRemoteDiscovery: true,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+    environment: {
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async () => {
+          fetches += 1;
+          return new Response('{}', { status: 200 });
+        },
+      }),
+      cache: memoryCache(),
+      now: () => new Date(now),
+      logger: () => {},
+    },
+  });
+  assert.equal(fetches, 0);
+  assert.deepEqual(ledger, {
+    discoveryMode: 'seeded-only',
+    expectedQueries: 0,
+    completedQueries: 0,
+  });
+});

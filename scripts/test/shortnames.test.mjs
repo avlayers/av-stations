@@ -204,3 +204,81 @@ test('generateShortNameOverrides covers CA, MX, and countryless corridor station
   ]);
   assert.equal(protectedMerge.stations['eccc:CURATED'].shortName, 'HandPicked');
 });
+
+test('generateShortNameOverrides does not bleed overlapping sub-region codes across countries', async () => {
+  const stations = [
+    {
+      uid: 'eccc:CA-BC',
+      vendor: 'eccc',
+      nativeId: 'CA-BC',
+      name: 'Whistler Peak',
+      country: 'CA',
+      region: 'BC',
+      latitude: 50.11,
+      longitude: -122.95,
+    },
+    {
+      uid: 'eccc:CA-NL',
+      vendor: 'eccc',
+      nativeId: 'CA-NL',
+      name: 'St Johns Airport',
+      country: 'CA',
+      region: 'NL',
+      latitude: 47.62,
+      longitude: -52.75,
+    },
+    {
+      uid: 'awc:MX-BC',
+      vendor: 'awc',
+      nativeId: 'MX-BC',
+      name: 'Tijuana Baja Airport',
+      country: 'MX',
+      region: 'BC',
+      latitude: 32.54,
+      longitude: -116.97,
+    },
+    {
+      uid: 'awc:MX-NL',
+      vendor: 'awc',
+      nativeId: 'MX-NL',
+      name: 'Monterrey Nuevo Leon',
+      country: 'MX',
+      region: 'NL',
+      latitude: 25.78,
+      longitude: -100.11,
+    },
+    {
+      uid: 'awc:US-CO',
+      vendor: 'awc',
+      nativeId: 'US-CO',
+      name: 'Boulder Colorado',
+      country: 'US',
+      region: 'CO',
+      latitude: 40.01,
+      longitude: -105.27,
+    },
+    {
+      uid: 'awc:MX-CO',
+      vendor: 'awc',
+      nativeId: 'MX-CO',
+      name: 'Saltillo Coahuila',
+      country: 'MX',
+      region: 'CO',
+      latitude: 25.55,
+      longitude: -100.93,
+    },
+  ];
+  const empty = { schemaVersion: 1, stations: {} };
+
+  const caOnly = await generateShortNameOverrides(stations, empty, { regions: ['CA'] });
+  assert.deepEqual(
+    caOnly.generated.map((row) => row.uid),
+    ['eccc:CA-BC', 'eccc:CA-NL'],
+  );
+
+  const usOnly = await generateShortNameOverrides(stations, empty, { regions: ['US'] });
+  assert.deepEqual(
+    usOnly.generated.map((row) => row.uid),
+    ['awc:US-CO'],
+  );
+});

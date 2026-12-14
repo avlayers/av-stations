@@ -1646,6 +1646,12 @@ export const wundergroundProvider: StationNetworkProvider = {
         }
       }
       batches.push(active);
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
     }
 
     return filterCatalogueStations(mergeCatalogueStations(batches), {
