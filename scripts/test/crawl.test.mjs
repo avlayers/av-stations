@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { crawlCatalogue } from '../crawl-na.mjs';
+import { createProviderFetch, memoryCache, synopticProvider } from '@stations/providers';
+import {
+  RUN_STATE_FILE,
+  crawlCatalogue,
+  loadKnownLaunches,
+  selectVerificationSample,
+} from '../crawl-na.mjs';
 
 function station(id, country = 'US', overrides = {}) {
   return {
@@ -24,7 +30,7 @@ function setup(t, discover) {
   return {
     output: join(directory, 'public'), cache: join(directory, 'private'),
     providers: { windnerd: { discover } }, vendors: ['windnerd'], regions: ['US'],
-    launches: [], seeds: [], log: () => {},
+    launches: [], seeds: [], log: () => {}, verify: false,
     environment: { now: () => new Date('2026-10-26T12:00:00Z'), logger: () => {} },
   };
 }
@@ -181,4 +187,183 @@ test('direct provider metadata wins over unwrapped aggregators in either crawl o
     assert.equal(stations[0].latitude, direct.latitude);
     assert.ok(stations[0].aliases.includes('windsmobi:copy'));
   }
+});
+
+test('simulated HTTP 403 and HTTP 200 summary-denial Synoptic runs emit auth_denied, preserve prior checkpoint, and retry on --resume', async t => {
+  const secretToken = 'SECRET_CRAWL_TOKEN_DO_NOT_LEAK';
+  const obsTime = '2026-10-26T11:55:00Z';
+  const okBody = JSON.stringify({
+    SUMMARY: { RESPONSE_CODE: 1, RESPONSE_MESSAGE: 'OK' },
+    STATION: [
+      {
+        STID: 'KSEA',
+        NAME: 'Seattle Tacoma',
+        LATITUDE: '47.45',
+        LONGITUDE: '-122.30',
+        ELEVATION: '433',
+        STATE: 'WA',
+        COUNTRY: 'US',
+        TIMEZONE: 'America/Los_Angeles',
+        MNET_ID: '1',
+        UNITS: { elevation: 'ft' },
+        OBSERVATIONS: {
+          wind_speed_value_1: { value: 5.1, date_time: obsTime },
+          wind_direction_value_1: { value: 180, date_time: obsTime },
+        },
+      },
+    ],
+  });
+
+  for (const failureMode of ['http_403', 'summary_denial']) {
+    const directory = mkdtempSync(join(tmpdir(), `stations-synoptic-${failureMode}-`));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    let phase = 'healthy';
+    let synopticCalls = 0;
+
+    const makeEnv = isoTime => ({
+      now: () => new Date(isoTime),
+      cache: memoryCache(),
+      logger: () => {},
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async () => {
+          synopticCalls += 1;
+          if (phase === 'healthy') {
+            return new Response(okBody, { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (failureMode === 'http_403') {
+            return new Response('Forbidden', { status: 403 });
+          }
+          return new Response(
+            JSON.stringify({ SUMMARY: { RESPONSE_CODE: 401, RESPONSE_MESSAGE: 'Invalid token' } }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      }),
+    });
+
+    const baseOpts = {
+      output: join(directory, 'public'),
+      cache: join(directory, 'private'),
+      providers: { synoptic: synopticProvider },
+      vendors: ['synoptic'],
+      regions: ['US'],
+      launches: [],
+      seeds: [],
+      credentials: { synopticCrawlToken: secretToken },
+      verify: false,
+      log: () => {},
+    };
+
+    // 1. Initial healthy crawl writes last-good checkpoint at T1.
+    const t1 = '2026-10-26T12:00:00.000Z';
+    const good = await crawlCatalogue({ ...baseOpts, environment: makeEnv(t1) });
+    assert.equal(good.vendorRuns.synoptic.status, 'ok');
+    assert.equal(good.totalStations, 1);
+    const checkpointFile = readdirSync(baseOpts.cache).find(f => f.startsWith('synoptic-') && f.endsWith('.json'));
+    assert.ok(checkpointFile);
+    const savedBefore = readFileSync(join(baseOpts.cache, checkpointFile), 'utf8');
+
+    // 2. Denied crawl with carryForward emits auth_denied, preserves prior good checkpoint, and preserves sourceGeneratedAt=T1.
+    phase = 'denied';
+    const t2 = '2026-10-27T12:00:00.000Z';
+    const denied = await crawlCatalogue({ ...baseOpts, carryForward: true, environment: makeEnv(t2) });
+    assert.equal(denied.vendorRuns.synoptic.status, 'auth_denied');
+    assert.equal(denied.vendorRuns.synoptic.carriedForward, true);
+    assert.equal(denied.vendorRuns.synoptic.sourceGeneratedAt, t1);
+    assert.equal(denied.totalStations, 1);
+    assert.ok(denied.vendorRuns.synoptic.diagnostics.some(d => d.outcome === 'auth_denied'));
+    assert.equal(JSON.stringify(denied).includes(secretToken), false);
+    assert.equal(readFileSync(join(baseOpts.cache, checkpointFile), 'utf8'), savedBefore);
+    assert.ok(readdirSync(baseOpts.cache).includes(RUN_STATE_FILE));
+
+    // 3. --resume retries Synoptic upstream (because it failed in run 2) and updates checkpoint once recovered.
+    phase = 'healthy';
+    const callsBeforeResume = synopticCalls;
+    const t3 = '2026-10-28T12:00:00.000Z';
+    const retried = await crawlCatalogue({ ...baseOpts, resume: true, environment: makeEnv(t3) });
+    assert.ok(synopticCalls > callsBeforeResume, '--resume must retry failed vendor upstream');
+    assert.equal(retried.vendorRuns.synoptic.status, 'ok');
+    assert.equal(retried.vendorRuns.synoptic.sourceGeneratedAt, t3);
+    assert.equal(readdirSync(baseOpts.cache).includes(RUN_STATE_FILE), false);
+  }
+});
+
+test('unreadable or malformed windgrams and flyingsites files fail loud instead of silently returning 0 launches', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'stations-launches-test-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const windgramsPath = join(directory, 'sites.json');
+  const flyingDir = join(directory, 'flyingsites');
+  mkdirSync(flyingDir, { recursive: true });
+
+  writeFileSync(windgramsPath, '{ not valid json');
+  assert.throws(
+    () => loadKnownLaunches({ windgramsSitesPath: windgramsPath, flyingSitesDir: flyingDir, regions: ['US'] }),
+    /Failed to parse windgrams launch sites/,
+  );
+
+  const options = setup(t, async () => [station('us-1', 'US')]);
+  delete options.launches;
+  options.launchSources = { windgramsSitesPath: windgramsPath, flyingSitesDir: flyingDir };
+  await assert.rejects(() => crawlCatalogue(options), /Failed to parse windgrams launch sites/);
+
+  writeFileSync(windgramsPath, JSON.stringify({ sites: [] }));
+  writeFileSync(join(flyingDir, 'us.geojson.json'), '{ broken geojson');
+  assert.throws(
+    () => loadKnownLaunches({ windgramsSitesPath: windgramsPath, flyingSitesDir: flyingDir, regions: ['US'] }),
+    /Failed to parse flying sites GeoJSON/,
+  );
+});
+
+test('production stratified verification replaces the 40-row cliff and protects against transient feed outages', async t => {
+  const stations50 = Array.from({ length: 50 }, (_, idx) =>
+    station(`st-${String(idx).padStart(2, '0')}`, 'US', {
+      region: idx < 25 ? 'WA' : 'CA',
+    }),
+  );
+
+  // Bounded stratified sampling works smoothly across 40, 41, and 50 rows with seeds prioritized.
+  const sample40 = selectVerificationSample(stations50.slice(0, 40), {
+    seedIds: new Set(['windnerd:st-00']),
+    maxSample: 12,
+  });
+  const sample41 = selectVerificationSample(stations50.slice(0, 41), {
+    seedIds: new Set(['windnerd:st-00']),
+    maxSample: 12,
+  });
+  assert.equal(sample40.length, 12);
+  assert.equal(sample41.length, 12);
+  assert.ok(sample41.some(s => s.region === 'WA') && sample41.some(s => s.region === 'CA'));
+
+  // Healthy verification prunes only stale stations.
+  const options = setup(t, async () => stations50);
+  options.verify = true;
+  options.verifySampleSize = 10;
+  options.loadFeed = async ({ stations }) => ({
+    stations: stations.map((cfg, idx) => ({
+      id: cfg.id,
+      status: 'ok',
+      reading: {
+        observedAt: idx === 0 ? '2020-01-01T00:00:00Z' : '2026-10-26T11:55:00Z',
+        windAvgMps: 5,
+      },
+    })),
+  });
+  const healthy = await crawlCatalogue(options);
+  assert.equal(healthy.vendorRuns.windnerd.status, 'ok');
+  assert.equal(healthy.totalStations, 49);
+  const checkpointFile = readdirSync(options.cache).find(f => f.startsWith('windnerd-') && f.endsWith('.json'));
+  const savedGood = readFileSync(join(options.cache, checkpointFile), 'utf8');
+
+  // Transient feed outage during verification does NOT wipe all stations and preserves prior checkpoint.
+  const outage = await crawlCatalogue({
+    ...options,
+    loadFeed: async ({ stations }) => ({
+      stations: stations.map(cfg => ({ id: cfg.id, status: 'unavailable', reading: null })),
+    }),
+  });
+  assert.equal(outage.vendorRuns.windnerd.status, 'partial');
+  assert.equal(outage.totalStations, 50);
+  assert.equal(readFileSync(join(options.cache, checkpointFile), 'utf8'), savedGood);
 });

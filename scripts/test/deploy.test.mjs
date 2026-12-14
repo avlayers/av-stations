@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
 import { parseStationCatalogueJson } from '@stations/contracts';
+<<<<<<< HEAD
 import { buildDeployArtifacts, putObjectArgs } from '../export-deploy-catalogue.mjs';
 import { CHECKPOINTS_KEY, isMissingObject } from '../sync-crawl-checkpoints.mjs';
 import { planWorkerSecrets } from '../sync-worker-secrets.mjs';
+=======
+import { RUN_STATE_FILE } from '../crawl-na.mjs';
+import { buildDeployArtifacts } from '../export-deploy-catalogue.mjs';
+import {
+  DEFAULT_MIN_LAUNCHES_INDEXED,
+  evaluatePublicationGates,
+  formatPublicationSummaryMarkdown,
+} from '../publication-gates.mjs';
+import {
+  CHECKPOINTS_KEY,
+  isMissingObject,
+  runCheckpointsKey,
+  uploadCheckpoints,
+} from '../sync-crawl-checkpoints.mjs';
+import { planWorkerSecrets, validateWorkerSecretEnv } from '../sync-worker-secrets.mjs';
+>>>>>>> 89bc68f (fix(crawl): disambiguate Synoptic tokens, classify denials, protect checkpoints, and enforce publication gates (#23))
 import { readWorkerConfig } from '../workspace.mjs';
 
 const catalogue = {
@@ -129,4 +149,118 @@ test('putObjectArgs passes --content-encoding only when the artifact declares on
   });
   assert.equal(plain.includes('--content-encoding'), false);
   assert.equal(plain.at(-1), '--local');
+});
+
+test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and prunes stale ones', () => {
+  assert.throws(
+    () => validateWorkerSecretEnv({ SYNOPTIC_TOKEN: 'tok', SYNOPTIC_API_KEY: 'legacy-key' }),
+    /Ambiguous Synoptic credentials/,
+  );
+  assert.throws(
+    () => validateWorkerSecretEnv({ SYNOPTIC_API_KEY: 'legacy-key' }),
+    /Deprecated SYNOPTIC_API_KEY/,
+  );
+  const plan = planWorkerSecrets(
+    ['SYNOPTIC_TOKEN'],
+    { SYNOPTIC_TOKEN: 'pre-provisioned-token' },
+    ['SYNOPTIC_TOKEN', 'SYNOPTIC_API_KEY'],
+  );
+  assert.deepEqual(plan.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token', SYNOPTIC_API_KEY: null });
+  assert.deepEqual(plan.removed, ['SYNOPTIC_API_KEY']);
+});
+
+test('checkpoint sync isolates failed runs under checkpoints/runs/<runId>.tar.gz and refuses to overwrite last-good', t => {
+  assert.equal(runCheckpointsKey('987654'), 'checkpoints/runs/987654.tar.gz');
+  assert.throws(() => runCheckpointsKey('../escape'), /Invalid runId/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'stations-ckpt-guard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'synoptic-abc.json'), JSON.stringify({ stations: [] }));
+  writeFileSync(
+    join(dir, RUN_STATE_FILE),
+    JSON.stringify({ schemaVersion: 1, failedVendors: { synoptic: { status: 'auth_denied' } } }),
+  );
+  assert.throws(
+    () => uploadCheckpoints({ checkpointsDir: dir, log: () => {} }),
+    /Refusing to overwrite last-good checkpoints\/stations-crawl\.tar\.gz/,
+  );
+});
+
+test('publication gates block single-region US state-group loss, low launchesIndexed, vendor drops, and 10 km launch coverage loss', () => {
+  const mkStations = (vendor, country, region, count, launchPrefix = null) =>
+    Array.from({ length: count }, (_, idx) => ({
+      uid: `${vendor}:${country}:${region}:${idx}`,
+      vendor,
+      nativeId: `${region}${idx}`,
+      name: `${region} ${idx}`,
+      latitude: 47.5,
+      longitude: -122.0,
+      country,
+      region,
+      launchContext: launchPrefix
+        ? { slug: `${launchPrefix}-${idx}`, name: `Launch ${idx}`, distanceKm: 4.2 }
+        : undefined,
+    }));
+
+  const baselineStations = [
+    ...mkStations('synoptic', 'US', 'WA', 30, 'nw-launch'),
+    ...mkStations('synoptic', 'US', 'CA', 150),
+    ...mkStations('synoptic', 'US', 'TX', 150),
+    ...mkStations('iem', 'US', 'OH', 150),
+    ...mkStations('awc', 'US', 'NY', 150),
+    ...mkStations('holfuy', 'NZ', null, 40),
+  ];
+  const baseline = { stations: baselineStations };
+  const healthyManifest = {
+    launchesIndexed: DEFAULT_MIN_LAUNCHES_INDEXED + 200,
+    vendorRuns: {
+      synoptic: { status: 'ok', sourceGeneratedAt: '2026-12-14T06:00:00Z', diagnostics: [] },
+      iem: { status: 'ok', sourceGeneratedAt: '2026-12-14T06:00:00Z', diagnostics: [] },
+    },
+  };
+
+  // Healthy candidate passes all gates and formats Markdown summary.
+  const okReport = evaluatePublicationGates({
+    candidate: baseline,
+    baseline,
+    manifest: healthyManifest,
+    minLaunchesIndexed: DEFAULT_MIN_LAUNCHES_INDEXED,
+  });
+  assert.equal(okReport.ok, true);
+  assert.equal(okReport.failures.length, 0);
+  const md = formatPublicationSummaryMarkdown(okReport);
+  assert.match(md, /### Per-Vendor Diff/);
+  assert.match(md, /### US State-Group Diff/);
+
+  // Losing only WA (us-batch-0: AK,WA,OR,ID,MT,WY,HI) leaves total > 95% of baseline,
+  // yet blocks publication on both the US state-group gate and 10 km launch coverage gate.
+  const lostNw = {
+    stations: baselineStations.filter(s => s.region !== 'WA'),
+  };
+  assert.ok(lostNw.stations.length > baselineStations.length * 0.9);
+  const nwReport = evaluatePublicationGates({
+    candidate: lostNw,
+    baseline,
+    manifest: healthyManifest,
+    minLaunchesIndexed: DEFAULT_MIN_LAUNCHES_INDEXED,
+  });
+  assert.equal(nwReport.ok, false);
+  assert.ok(
+    nwReport.failures.some(msg => msg.includes('us-batch-0') && msg.includes('AK,WA,OR,ID,MT,WY,HI')),
+    `expected us-batch-0 failure, got: ${nwReport.failures.join(' | ')}`,
+  );
+  assert.ok(
+    nwReport.failures.some(msg => msg.includes('Launch 10 km coverage dropped')),
+    `expected 10 km launch coverage failure, got: ${nwReport.failures.join(' | ')}`,
+  );
+
+  // Low launchesIndexed blocks publication with specific error message.
+  const lowLaunches = evaluatePublicationGates({
+    candidate: baseline,
+    baseline,
+    manifest: { ...healthyManifest, launchesIndexed: 0 },
+    minLaunchesIndexed: DEFAULT_MIN_LAUNCHES_INDEXED,
+  });
+  assert.equal(lowLaunches.ok, false);
+  assert.ok(lowLaunches.failures.some(msg => msg.includes('launchesIndexed is 0, below required floor 1200')));
 });

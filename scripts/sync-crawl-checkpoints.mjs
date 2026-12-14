@@ -12,15 +12,40 @@
  * Usage: node scripts/sync-crawl-checkpoints.mjs --restore | --upload
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { RUN_STATE_FILE } from './crawl-na.mjs';
 import { readWorkerConfig, root, wrangler } from './workspace.mjs';
 
 /** One tarball in the private bucket, next to the catalogue objects. */
 export const CHECKPOINTS_KEY = 'checkpoints/stations-crawl.tar.gz';
+
+/** Key for a failed or partial run's checkpoint snapshot, never overwriting last-good. */
+export function runCheckpointsKey(runId) {
+  const trimmed = String(runId ?? '').trim();
+  if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) {
+    throw new Error(`Invalid runId for checkpoint key: ${runId}`);
+  }
+  return `checkpoints/runs/${trimmed}.tar.gz`;
+}
+
+/** Reads failed vendor names from `_run-state.json` if present. */
+export function readFailedVendors(checkpointsDir = CHECKPOINTS_DIR) {
+  const path = resolve(checkpointsDir, RUN_STATE_FILE);
+  if (!existsSync(path)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    if (parsed?.failedVendors && typeof parsed.failedVendors === 'object') {
+      return Object.keys(parsed.failedVendors);
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
 
 const CACHE_DIR = resolve(root, '.cache');
 const CHECKPOINTS_DIR = resolve(CACHE_DIR, 'stations-crawl');
@@ -61,45 +86,55 @@ function checkpointFiles() {
   return readdirSync(CHECKPOINTS_DIR).filter(isCheckpointName);
 }
 
-export function uploadCheckpoints({ log = console.log } = {}) {
-  const files = checkpointFiles();
+export function uploadCheckpoints({ log = console.log, runId = null, checkpointsDir = CHECKPOINTS_DIR } = {}) {
+  const files = existsSync(checkpointsDir)
+    ? readdirSync(checkpointsDir).filter(isCheckpointName)
+    : [];
   if (files.length === 0) {
     log('No checkpoints in .cache/stations-crawl; nothing uploaded');
-    return { uploaded: 0 };
+    return { uploaded: 0, key: runId ? runCheckpointsKey(runId) : CHECKPOINTS_KEY };
   }
+  const failedVendors = readFailedVendors(checkpointsDir);
+  if (!runId && failedVendors.length > 0) {
+    throw new Error(
+      `Refusing to overwrite last-good ${CHECKPOINTS_KEY} with failed/partial vendor state (${failedVendors.join(', ')}); pass --run-id <id> to upload to checkpoints/runs/<runId>.tar.gz`,
+    );
+  }
+  const key = runId ? runCheckpointsKey(runId) : CHECKPOINTS_KEY;
   const { bucket } = readWorkerConfig();
   withTemporaryFile(file => {
     tar(['-czf', file, '-C', CACHE_DIR, 'stations-crawl']);
-    log(`Uploading ${files.length} checkpoints to ${bucket}/${CHECKPOINTS_KEY}`);
+    log(`Uploading ${files.length} checkpoints to ${bucket}/${key}`);
     const result = wrangler([
-      'r2', 'object', 'put', `${bucket}/${CHECKPOINTS_KEY}`,
+      'r2', 'object', 'put', `${bucket}/${key}`,
       '--file', file, '--content-type', 'application/gzip', '--remote',
     ]);
-    if (result.status !== 0) throw new Error('wrangler r2 object put failed for crawl checkpoints');
+    if (result.status !== 0) throw new Error(`wrangler r2 object put failed for ${key}`);
   });
-  return { uploaded: files.length };
+  return { uploaded: files.length, key };
 }
 
-export function restoreCheckpoints({ log = console.log } = {}) {
+export function restoreCheckpoints({ log = console.log, runId = null } = {}) {
+  const key = runId ? runCheckpointsKey(runId) : CHECKPOINTS_KEY;
   const { bucket } = readWorkerConfig();
   return withTemporaryFile(file => {
     const result = wrangler(
-      ['r2', 'object', 'get', `${bucket}/${CHECKPOINTS_KEY}`, '--file', file, '--remote'],
+      ['r2', 'object', 'get', `${bucket}/${key}`, '--file', file, '--remote'],
       { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' },
     );
     if (result.status !== 0) {
       if (isMissingObject(`${result.stdout}\n${result.stderr}`)) {
-        log(`No checkpoints at ${bucket}/${CHECKPOINTS_KEY}; the crawl starts from scratch`);
-        return { restored: 0 };
+        log(`No checkpoints at ${bucket}/${key}; the crawl starts from scratch`);
+        return { restored: 0, key };
       }
       process.stderr.write(`${result.stdout ?? ''}${result.stderr ?? ''}`);
-      throw new Error('wrangler r2 object get failed for crawl checkpoints');
+      throw new Error(`wrangler r2 object get failed for ${key}`);
     }
     mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
     tar(['-xzf', file, '-C', CACHE_DIR]);
     const files = checkpointFiles();
-    log(`Restored ${files.length} checkpoints to .cache/stations-crawl`);
-    return { restored: files.length };
+    log(`Restored ${files.length} checkpoints from ${key} to .cache/stations-crawl`);
+    return { restored: files.length, key };
   });
 }
 
@@ -108,9 +143,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     options: {
       restore: { type: 'boolean', default: false },
       upload: { type: 'boolean', default: false },
+      'run-id': { type: 'string' },
     },
   });
   if (values.restore === values.upload) throw new Error('Choose one of --restore or --upload');
-  if (values.restore) restoreCheckpoints();
-  else uploadCheckpoints();
+  const runId = values['run-id']?.trim() || null;
+  if (values.restore) restoreCheckpoints({ runId });
+  else uploadCheckpoints({ runId });
 }

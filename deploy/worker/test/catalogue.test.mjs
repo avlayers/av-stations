@@ -175,7 +175,7 @@ test('getPublicCatalogueObject forwards If-None-Match and reports matches as a n
 });
 
 test('credentialsFromEnv maps every secret name, trims values and ignores blanks', () => {
-  assert.equal(PROVIDER_SECRET_NAMES.length, 9);
+  assert.equal(PROVIDER_SECRET_NAMES.length, 8);
   assert.deepEqual(credentialsFromEnv({}), {});
   assert.deepEqual(
     credentialsFromEnv({
@@ -183,7 +183,7 @@ test('credentialsFromEnv maps every secret name, trims values and ignores blanks
       TEMPEST_TOKEN: 'tempest',
       WU_API_KEY: '',
       SYNOPTIC_TOKEN: 'syn-token',
-      SYNOPTIC_API_KEY: 'syn-key',
+      SYNOPTIC_API_KEY: 'deprecated-ignored',
       ECOWITT_APP_KEY: 'eco-app',
       ECOWITT_API_KEY: 'eco-api',
       AMBIENT_API_KEY: 'amb-api',
@@ -194,7 +194,6 @@ test('credentialsFromEnv maps every secret name, trims values and ignores blanks
       holfuyApiKey: 'holfuy',
       tempestToken: 'tempest',
       synopticToken: 'syn-token',
-      synopticApiKey: 'syn-key',
       ecowittApplicationKey: 'eco-app',
       ecowittApiKey: 'eco-api',
       ambientApiKey: 'amb-api',

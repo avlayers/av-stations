@@ -14,11 +14,30 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { PROVIDER_SECRET_NAMES } from '../deploy/worker/credentials.ts';
+import { DEPRECATED_WORKER_SECRET_NAMES, PROVIDER_SECRET_NAMES } from '../deploy/worker/credentials.ts';
 import { wrangler } from './workspace.mjs';
 
+/**
+ * Rejects ambiguous or deprecated Synoptic credential configurations at deploy sync.
+ */
+export function validateWorkerSecretEnv(env) {
+  const deprecatedKey = env?.SYNOPTIC_API_KEY?.trim();
+  const synopticToken = env?.SYNOPTIC_TOKEN?.trim();
+  if (deprecatedKey && synopticToken) {
+    throw new Error(
+      'Ambiguous Synoptic credentials: both SYNOPTIC_TOKEN and deprecated SYNOPTIC_API_KEY are set; remove SYNOPTIC_API_KEY and use pre-provisioned SYNOPTIC_TOKEN only',
+    );
+  }
+  if (deprecatedKey) {
+    throw new Error(
+      'Deprecated SYNOPTIC_API_KEY is set without SYNOPTIC_TOKEN; provision a Synoptic API token and configure SYNOPTIC_TOKEN instead',
+    );
+  }
+}
+
 /** Decides the merge patch for `wrangler secret bulk`; `null` removes a secret. */
-export function planWorkerSecrets(names, env, existing) {
+export function planWorkerSecrets(names, env, existing, deprecatedNames = DEPRECATED_WORKER_SECRET_NAMES) {
+  validateWorkerSecretEnv(env);
   const patch = {};
   const set = [];
   const removed = [];
@@ -33,6 +52,12 @@ export function planWorkerSecrets(names, env, existing) {
       removed.push(name);
     } else {
       absent.push(name);
+    }
+  }
+  for (const deprecated of deprecatedNames) {
+    if (!names.includes(deprecated) && existing.includes(deprecated)) {
+      patch[deprecated] = null;
+      removed.push(deprecated);
     }
   }
   return { patch, set, removed, absent };

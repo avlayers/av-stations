@@ -127,7 +127,6 @@ export function createExplorerRequestHandler(options = {}) {
       holfuyApiKey: process.env.HOLFUY_API_KEY,
       wuApiKey: process.env.WU_API_KEY,
       synopticToken: process.env.SYNOPTIC_TOKEN,
-      synopticApiKey: process.env.SYNOPTIC_API_KEY,
       ambientApiKey: process.env.AMBIENT_API_KEY,
       ambientApplicationKey: process.env.AMBIENT_APP_KEY,
       ...options.credentials,

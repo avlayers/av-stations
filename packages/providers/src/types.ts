@@ -10,7 +10,11 @@ export interface ProviderCredentials {
   readonly holfuyApiKey?: string;
   readonly holfuyPasswords?: Readonly<Record<string, string>>;
   readonly wuApiKey?: string;
+  /** Pre-provisioned Synoptic token used for live station reads (and discovery fallback). */
   readonly synopticToken?: string;
+  /** Optional dedicated pre-provisioned Synoptic token for scheduled catalogue discovery. */
+  readonly synopticCrawlToken?: string;
+  /** @deprecated No longer used for runtime `/v2/auth` token minting. Provision `synopticToken` instead. */
   readonly synopticApiKey?: string;
   readonly ambientApiKey?: string;
   readonly ambientApplicationKey?: string;
