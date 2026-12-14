@@ -50,6 +50,7 @@ import {
   isRecord,
   isWindSentinel,
   optionalWindMps,
+  pressureHpa,
   utcObservationTimeMs,
   validTemperatureC,
   windDirection,
@@ -150,15 +151,14 @@ export function parseHolfuyObservation(text: string, expectedStationId: string):
 
   const temperatureC = validTemperatureC(finiteNumber(data.temperature));
   const humidity = finiteNumber(data.humidity);
-  const pressure = finiteNumber(data.pressure);
-  const hasConditions = humidity !== null || pressure !== null;
+  const validHumidity = humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null;
+  const seaLevelPressureHpa = pressureHpa(finiteNumber(data.pressure));
+  const hasConditions = validHumidity !== null || seaLevelPressureHpa !== null;
   const conditions: AirConditions | null = hasConditions
     ? {
         ...emptyConditions(),
-        relativeHumidityPercent:
-          humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null,
-        seaLevelPressureHpa:
-          pressure !== null && pressure >= 300 && pressure <= 1100 ? pressure : null,
+        relativeHumidityPercent: validHumidity,
+        seaLevelPressureHpa,
       }
     : null;
 
@@ -238,16 +238,15 @@ export function parseHolfuyWidgetJson(text: string, referenceNowMs?: number): Ho
         : rawTemp,
   );
   const humidity = finiteNumber(data.humidity ?? data.rh);
-  const pressure = finiteNumber(data.pressure ?? data.baro);
+  const validHumidity = humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null;
+  const seaLevelPressureHpa = pressureHpa(finiteNumber(data.pressure ?? data.baro));
 
   const conditions: AirConditions | null =
-    humidity !== null || pressure !== null
+    validHumidity !== null || seaLevelPressureHpa !== null
       ? {
           ...emptyConditions(),
-          relativeHumidityPercent:
-            humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null,
-          seaLevelPressureHpa:
-            pressure !== null && pressure >= 300 && pressure <= 1100 ? pressure : null,
+          relativeHumidityPercent: validHumidity,
+          seaLevelPressureHpa,
         }
       : null;
 

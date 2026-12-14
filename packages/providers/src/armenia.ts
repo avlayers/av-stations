@@ -37,7 +37,6 @@ import {
   isRecord,
   observationTimeMs,
   optionalWindMps,
-  pressureHpa,
   relativeHumidityFromDewPoint,
   utcPartsMs,
   validTemperatureC,
@@ -206,13 +205,13 @@ export function parseClimateNetLatest(text: string, timeZone = 'Asia/Yerevan'): 
   const dirDeg = compassToDegrees(first.direction ?? first.wind_direction);
   const temperatureC = validTemperatureC(finiteNumber(first.temperature));
   const rh = finiteNumber(first.humidity);
-  const baroHpa = pressureHpa(finiteNumber(first.pressure));
   const uv = finiteNumber(first.uv);
   const rain = finiteNumber(first.rain);
 
+  // ClimateNet BME280 sensors report unreduced station pressure (e.g. 871 hPa at 1,322 m),
+  // never mean sea-level pressure. Leave seaLevelPressureHpa null per contract.
   const hasConditions =
     (rh !== null && rh >= 0 && rh <= 100) ||
-    baroHpa !== null ||
     (uv !== null && uv >= 0) ||
     (rain !== null && rain >= 0);
 
@@ -220,7 +219,7 @@ export function parseClimateNetLatest(text: string, timeZone = 'Asia/Yerevan'): 
     ? {
         ...emptyConditions(),
         relativeHumidityPercent: rh !== null && rh >= 0 && rh <= 100 ? rh : null,
-        seaLevelPressureHpa: baroHpa,
+        seaLevelPressureHpa: null,
         uvIndex: uv !== null && uv >= 0 ? uv : null,
         precipitationTodayMm: rain !== null && rain >= 0 ? rain : null,
       }
@@ -266,7 +265,7 @@ export function parseClimateNetGraph(text: string, timeZone = 'Asia/Yerevan'): H
         windLullMps: null,
         windDirectionDeg: isCalm(windAvgMps) ? null : dirDeg,
         temperatureC: validTemperatureC(finiteNumber(row.temperature)),
-        seaLevelPressureHpa: pressureHpa(finiteNumber(row.pressure)),
+        seaLevelPressureHpa: null,
       });
     } catch {
       // Skip malformed point

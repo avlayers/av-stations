@@ -11,9 +11,16 @@ export const WU_UPLOAD_URL =
 
 const KNOTS_TO_MPH = 1.15077945;
 
-function formatWuDateUtc(isoString) {
-  const ms = Date.parse(isoString);
-  if (!Number.isFinite(ms)) return 'now';
+function formatWuDateUtc(value) {
+  let ms = Number.NaN;
+  if (typeof value === 'string' && value.trim() !== '') {
+    ms = Date.parse(value);
+  } else if (typeof value === 'number' && Number.isFinite(value)) {
+    ms = value < 1e11 ? value * 1_000 : value;
+  }
+  if (!Number.isFinite(ms)) {
+    throw new Error('AviationWX response is missing a valid observation_time');
+  }
   const d = new Date(ms);
   const pad = n => String(n).padStart(2, '0');
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
@@ -39,9 +46,19 @@ export function buildWuUploadUrl(aviationWxPayload, stationId, password) {
   if (typeof w.gust_speed === 'number' && Number.isFinite(w.gust_speed) && w.gust_speed >= 0) {
     url.searchParams.set('windgustmph', (w.gust_speed * KNOTS_TO_MPH).toFixed(1));
   }
-  const dirTrue = w.wind_direction?.true_north ?? w.wind_direction?.magnetic_north;
-  if (typeof dirTrue === 'number' && Number.isFinite(dirTrue) && dirTrue >= 0 && dirTrue <= 360) {
-    url.searchParams.set('winddir', String(Math.round(dirTrue % 360)));
+  if (w.wind_direction && typeof w.wind_direction === 'object') {
+    const dirTrue = w.wind_direction.true_north;
+    const dirMag = w.wind_direction.magnetic_north;
+    const hasTrue = typeof dirTrue === 'number' && Number.isFinite(dirTrue);
+    const hasMag = typeof dirMag === 'number' && Number.isFinite(dirMag);
+    if (!hasTrue && hasMag) {
+      throw new Error(
+        'AviationWX response provides only magnetic_north wind direction; Weather Underground requires true north',
+      );
+    }
+    if (hasTrue && dirTrue >= 0 && dirTrue <= 360) {
+      url.searchParams.set('winddir', String(Math.round(dirTrue) % 360));
+    }
   }
 
   const tempF =

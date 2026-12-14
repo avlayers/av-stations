@@ -141,8 +141,9 @@ export function parseWeatherLinkBulletin(
     const windGustMps =
       gustKt === null || gustKt < 0 ? null : optionalWindMps(gustKt * KNOTS_TO_MPS);
     const wdirObj = isRecord(w.wind_direction) ? w.wind_direction : null;
+    // windDirectionDeg is defined as degrees true; never substitute magnetic_north.
     const dirDeg = wdirObj
-      ? finiteNumber(wdirObj.true_north ?? wdirObj.magnetic_north)
+      ? finiteNumber(wdirObj.true_north)
       : finiteNumber(w.wind_direction);
     const tempC = validTemperatureC(finiteNumber(w.temperature));
     const dewC = validTemperatureC(finiteNumber(w.dewpoint));

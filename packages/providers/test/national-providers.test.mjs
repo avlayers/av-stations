@@ -276,13 +276,15 @@ test('Armenia ClimateNet and Hydromet WMO SYNOP parsers and adapters normalize o
   assert.equal(latest.windAvgMps, 3.4);
   assert.equal(latest.windDirectionDeg, 225);
   assert.equal(latest.temperatureC, 8.5);
-  assert.equal(latest.conditions.seaLevelPressureHpa, 816);
+  assert.equal(latest.conditions.seaLevelPressureHpa, null);
 
   const graph = parseClimateNetGraph(JSON.stringify([
     { time_interval: '2026-10-26T21:45:00', speed: 2.1, direction: 'W', temperature: 8.2, pressure: 815 },
     { time_interval: '2026-10-26T22:00:00', speed: 3.4, direction: 'SW', temperature: 8.5, pressure: 816 },
   ]), 'Asia/Yerevan');
   assert.equal(graph.points.length, 2);
+  assert.equal(graph.points[0].seaLevelPressureHpa, null);
+  assert.equal(graph.points[1].seaLevelPressureHpa, null);
 
   const loadedCn = await loadClimateNetStation({ station: devices[0] }, {
     mode: 'full',

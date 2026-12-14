@@ -4,15 +4,20 @@ import {
   INITIAL_SEED_STATIONS,
   holfuyProvider,
   loadAwcStation,
+  loadSnotelStation,
   memoryCache,
   parseAprsWxPacket,
+  parseClimateNetGraph,
+  parseClimateNetLatest,
   parseEcanObservation,
   parseEcccSwobRealtime,
   parseHolfuyObservation,
   parseHolfuyWidgetJson,
   parseOgimetSynopLine,
   parseOpenWindMapEntry,
+  parseSnotelDataResponse,
   parseSynopticLatest,
+  parseWeatherLinkBulletin,
   parseWindGuruCurrent,
   parseZephyrObservation,
 } from '../dist/index.js';
@@ -493,4 +498,203 @@ test('OpenWindMap, WindGuru, and CWOP survive 999 / 99.0 optional gust/lull sent
   );
   assert.ok(Math.abs(cwop.windAvgMps - 10 * MPH_TO_MPS) < 1e-9);
   assert.equal(cwop.windGustMps, null);
+});
+
+test('ClimateNet leaves seaLevelPressureHpa null for unreduced station pressure and OpenWindMap/Holfuy reject sub-MSLP barometers', () => {
+  // ClimateNet 8 (1,322 m, 871 hPa) and ClimateNet 14 (1,041 m, 901 hPa) report raw BME280 pressure
+  const cn8 = parseClimateNetLatest(
+    JSON.stringify([
+      { time: '2026-10-26T22:00:00', speed: 4.2, direction: 'NW', temperature: 11.4, humidity: 55, pressure: 871 },
+    ]),
+    'Asia/Yerevan',
+  );
+  assert.equal(cn8.conditions?.seaLevelPressureHpa, null);
+  assert.equal(cn8.conditions?.relativeHumidityPercent, 55);
+
+  const cn14 = parseClimateNetLatest(
+    JSON.stringify([
+      { time: '2026-10-26T22:00:00', speed: 3.0, direction: 'W', temperature: 14.0, pressure: 901 },
+    ]),
+    'Asia/Yerevan',
+  );
+  assert.equal(cn14.conditions, null);
+
+  const cnGraph = parseClimateNetGraph(
+    JSON.stringify([
+      { time_interval: '2026-10-26T21:45:00', speed: 3.1, direction: 'W', temperature: 11.1, pressure: 871 },
+      { time_interval: '2026-10-26T22:00:00', speed: 4.2, direction: 'NW', temperature: 11.4, pressure: 872 },
+    ]),
+    'Asia/Yerevan',
+  );
+  assert.ok(cnGraph);
+  assert.equal(cnGraph.points[0].seaLevelPressureHpa, null);
+  assert.equal(cnGraph.points[1].seaLevelPressureHpa, null);
+
+  // OpenWindMap & Holfuy reject unreduced high-altitude pressures (< 850 hPa)
+  const owmHighAlt = parseOpenWindMapEntry({
+    id: 777,
+    meta: { name: 'High Peak' },
+    location: { latitude: 45.9, longitude: 6.8, altitude: 2200 },
+    measurements: {
+      date: '2026-10-26T18:00:00Z',
+      wind_speed_avg: 18,
+      wind_heading: 210,
+      pressure: 780,
+    },
+  });
+  assert.ok(owmHighAlt);
+  assert.equal(owmHighAlt.station.capabilities.conditions, false);
+  assert.equal(owmHighAlt.reading.conditions, null);
+
+  const holfuyHighAlt = parseHolfuyObservation(
+    JSON.stringify({
+      stationId: 1652,
+      dateTime: '2026-10-26 18:00:00',
+      wind: { speed: 5, direction: 180, unit: 'm/s' },
+      pressure: 816,
+    }),
+    '1652',
+  );
+  assert.equal(holfuyHighAlt.reading.conditions, null);
+
+  const holfuyWidgetHighAlt = parseHolfuyWidgetJson(
+    JSON.stringify({
+      timestamp: 1793037600,
+      speed: 18,
+      dir: 180,
+      pressure: 816,
+      humidity: 52,
+    }),
+  );
+  assert.equal(holfuyWidgetHighAlt.reading.conditions?.seaLevelPressureHpa, null);
+  assert.equal(holfuyWidgetHighAlt.reading.conditions?.relativeHumidityPercent, 52);
+});
+
+test('SNOTEL requests WSPD/WDIR/TAVG and joins misaligned timestamp rows strictly by observation time', async () => {
+  const triplet = '828:UT:SNTL';
+  const wspdOnlyPayload = [
+    {
+      stationTriplet: triplet,
+      data: [
+        {
+          stationElement: { elementCode: 'WSPD', storedUnitCode: 'mph' },
+          values: [{ date: '2026-10-26 10:00', value: 12 }],
+        },
+        {
+          stationElement: { elementCode: 'WDIR', storedUnitCode: 'deg' },
+          values: [{ date: '2026-10-26 10:00', value: 245 }],
+        },
+        {
+          stationElement: { elementCode: 'TAVG', storedUnitCode: 'degF' },
+          values: [{ date: '2026-10-26 10:00', value: 32 }],
+        },
+      ],
+    },
+  ];
+  const requests = [];
+  const baseStation = INITIAL_SEED_STATIONS.find(station => station.vendor === 'snotel');
+  assert.ok(baseStation);
+  const loaded = await loadSnotelStation(
+    {
+      station: {
+        ...baseStation,
+        nativeId: triplet,
+        uid: `snotel:${triplet}`,
+        locator: { stationTriplet: triplet, dataTimeZone: -7 },
+      },
+    },
+    {
+      environment: {
+        now: () => new Date('2026-10-26T18:00:00Z'),
+        cache: memoryCache(),
+        logger: () => {},
+        fetch: async input => {
+          requests.push(String(input));
+          return new Response(JSON.stringify(wspdOnlyPayload));
+        },
+      },
+    },
+  );
+  assert.equal(loaded.status, 'ok');
+  const requestedElements = new URL(requests[0]).searchParams.get('elements')?.split(',') ?? [];
+  for (const el of ['WSPDV', 'WSPD', 'WSPDX', 'WDIRV', 'WDIR', 'TOBS', 'TAVG']) {
+    assert.ok(requestedElements.includes(el), `expected SNOTEL live query to include ${el}`);
+  }
+  assert.equal(loaded.reading.observedAt, '2026-10-26T17:00:00.000Z');
+  assert.ok(Math.abs(loaded.reading.windAvgMps - 12 * MPH_TO_MPS) < 1e-8);
+  assert.equal(loaded.reading.windDirectionDeg, 245);
+  assert.equal(loaded.reading.temperatureC, 0);
+
+  // Misaligned rows: 11:00 has gust/dir/temp (and invalid negative wind speed) while 10:00 has valid wind + matching gust/dir/temp
+  const misalignedPayload = [
+    {
+      stationTriplet: triplet,
+      data: [
+        {
+          stationElement: { elementCode: 'WSPDV', storedUnitCode: 'mph' },
+          values: [
+            { date: '2026-10-26 10:00', value: 10 },
+            { date: '2026-10-26 11:00', value: -99 },
+          ],
+        },
+        {
+          stationElement: { elementCode: 'WSPDX', storedUnitCode: 'mph' },
+          values: [
+            { date: '2026-10-26 10:00', value: 18 },
+            { date: '2026-10-26 11:00', value: 30 },
+          ],
+        },
+        {
+          stationElement: { elementCode: 'WDIRV', storedUnitCode: 'deg' },
+          values: [
+            { date: '2026-10-26 10:00', value: 210 },
+            { date: '2026-10-26 11:00', value: 45 },
+          ],
+        },
+        {
+          stationElement: { elementCode: 'TOBS', storedUnitCode: 'degF' },
+          values: [
+            { date: '2026-10-26 10:00', value: 41 },
+            { date: '2026-10-26 11:00', value: 50 },
+          ],
+        },
+      ],
+    },
+  ];
+  const joined = parseSnotelDataResponse(JSON.stringify(misalignedPayload), -7, triplet);
+  assert.equal(joined.observedAt, '2026-10-26T17:00:00.000Z');
+  assert.ok(Math.abs(joined.windAvgMps - 10 * MPH_TO_MPS) < 1e-8);
+  assert.ok(Math.abs(joined.windGustMps - 18 * MPH_TO_MPS) < 1e-8);
+  assert.equal(joined.windDirectionDeg, 210);
+  assert.equal(joined.temperatureC, 5);
+});
+
+test('AviationWX parser rejects magnetic-only wind bearings as true-north windDirectionDeg', () => {
+  const magneticOnly = parseWeatherLinkBulletin(
+    JSON.stringify({
+      weather: {
+        observation_time: '2026-10-26T18:00:00Z',
+        wind_speed: 10,
+        gust_speed: 14,
+        wind_direction: { magnetic_north: 210 },
+        temperature: 12.5,
+      },
+      meta: { airport_id: 'wn55' },
+    }),
+  );
+  assert.equal(magneticOnly.observedAt, '2026-10-26T18:00:00.000Z');
+  assert.ok(Math.abs(magneticOnly.windAvgMps - 10 * KNOTS_TO_MPS) < 1e-8);
+  assert.equal(magneticOnly.windDirectionDeg, null);
+
+  const withTrueNorth = parseWeatherLinkBulletin(
+    JSON.stringify({
+      weather: {
+        observation_time: '2026-10-26T18:00:00Z',
+        wind_speed: 10,
+        wind_direction: { true_north: 225, magnetic_north: 210 },
+      },
+      meta: { airport_id: 'wn55' },
+    }),
+  );
+  assert.equal(withTrueNorth.windDirectionDeg, 225);
 });

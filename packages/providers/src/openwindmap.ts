@@ -37,6 +37,7 @@ import {
   isRecord,
   isWindSentinel,
   optionalWindMps,
+  pressureHpa,
   strictNumber as finiteNumber,
   windDirection,
 } from './observation-values.ts';
@@ -82,8 +83,8 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
       ? meta.name.trim()
       : `OpenWindMap ${nativeId}`;
   const elevationM = plausibleElevationM(finiteNumber(location.altitude));
-  const pressureHpa = finiteNumber(measurements.pressure);
-  const hasPressure = pressureHpa !== null && pressureHpa >= 300 && pressureHpa <= 1100;
+  const seaLevelPressureHpa = pressureHpa(finiteNumber(measurements.pressure));
+  const hasPressure = seaLevelPressureHpa !== null;
 
   const station: CatalogueStation = {
     uid: formatStationUid('openwindmap', nativeId),
@@ -125,7 +126,7 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
   const conditions: AirConditions | null = hasPressure
     ? {
         ...emptyConditions(),
-        seaLevelPressureHpa: pressureHpa,
+        seaLevelPressureHpa,
       }
     : null;
 

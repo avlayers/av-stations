@@ -112,8 +112,9 @@ export function isWindSentinel(raw: number): boolean {
   return abs === 99 || abs === 99.9 || abs === 999 || abs === 999.9 || abs === 9999;
 }
 
+/** Plausible mean sea-level pressure (hPa); excludes unreduced high-altitude station pressure. */
 export function pressureHpa(value: number | null): number | null {
-  return value !== null && value >= 300 && value <= 1100 ? value : null;
+  return value !== null && Number.isFinite(value) && value >= 850 && value <= 1100 ? value : null;
 }
 
 export function validTemperatureC(value: number | null): number | null {
