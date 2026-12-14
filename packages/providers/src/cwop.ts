@@ -39,6 +39,7 @@ import {
   MAX_FUTURE_SKEW_MS,
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -74,7 +75,24 @@ export const WU_PWS_CURRENT_URL = 'https://api.weather.com/v2/pws/observations/c
 export const WU_PWS_NEAR_URL = 'https://api.weather.com/v3/location/near';
 export const SYNOPTIC_AUTH_URL = 'https://api.synopticdata.com/v2/auth';
 export const SYNOPTIC_LATEST_URL = 'https://api.synopticdata.com/v2/stations/latest';
+export const DEFAULT_SYNOPTIC_WITHIN_MINUTES = 180;
 export const AMBIENT_DEVICES_URL = 'https://rt.ambientweather.net/v1/devices';
+
+export function resolveSynopticWithinMinutes(withinMinutes?: number): number {
+  if (withinMinutes === undefined) return DEFAULT_SYNOPTIC_WITHIN_MINUTES;
+  if (!Number.isSafeInteger(withinMinutes) || withinMinutes <= 0) {
+    throw new RangeError('synopticWithinMinutes must be a positive safe integer');
+  }
+  return withinMinutes;
+}
+
+export function synopticStationCacheKey(
+  scope: string,
+  withinMinutes: number,
+  nativeId: string,
+): string {
+  return `synoptic/latest/${scope}/${withinMinutes}/${nativeId.trim().toUpperCase()}`;
+}
 
 const CACHE_TTL_SECONDS = 120;
 
@@ -583,11 +601,15 @@ function parseSynopticObservationsBlock(
 
 export function parseSynopticLatest(text: string, expectedId?: string): Reading {
   const data: unknown = JSON.parse(text);
+  const normalizedExpectedId = expectedId?.trim().toUpperCase();
   const stn =
     isRecord(data) && Array.isArray(data.STATION)
       ? data.STATION.find(
           (row): row is Record<string, unknown> =>
-            isRecord(row) && (!expectedId || row.STID === expectedId),
+            isRecord(row) &&
+            (!normalizedExpectedId ||
+              (typeof row.STID === 'string' &&
+                row.STID.trim().toUpperCase() === normalizedExpectedId)),
         )
       : null;
   const obs = stn && isRecord(stn.OBSERVATIONS) ? stn.OBSERVATIONS : null;
@@ -604,25 +626,39 @@ export interface SynopticParsedStation {
   readonly reading: Reading | null;
 }
 
-export function parseSynopticStationEntry(raw: unknown): SynopticParsedStation | null {
+export function parseSynopticStationEntry(
+  raw: unknown,
+  responseUnits?: Record<string, unknown> | null,
+): SynopticParsedStation | null {
   if (!isRecord(raw)) return null;
   const stid = typeof raw.STID === 'string' ? raw.STID.trim().toUpperCase() : '';
   if (!stid) return null;
 
   const latitude = finiteNumber(raw.LATITUDE ?? raw.latitude);
   const longitude = finiteNumber(raw.LONGITUDE ?? raw.longitude);
-  if (latitude === null || longitude === null || !validPosition({ latitude, longitude })) {
+  if (
+    latitude === null ||
+    longitude === null ||
+    !validPosition({ latitude, longitude }) ||
+    (latitude === 0 && longitude === 0)
+  ) {
     return null;
   }
 
-  const units = isRecord(raw.UNITS) ? raw.UNITS : null;
+  const units = isRecord(raw.UNITS) ? raw.UNITS : responseUnits ?? null;
   const elevRaw = finiteNumber(raw.ELEVATION ?? raw.elevation);
+  const elevUnit =
+    typeof units?.elevation === 'string' ? units.elevation.trim().toLowerCase() : null;
   const elevationM =
-    elevRaw === null
+    elevRaw === null || elevRaw <= -999 || Math.abs(elevRaw) >= 1e6
       ? null
-      : units?.elevation === 'm'
-        ? Math.round(elevRaw)
-        : Math.round(elevRaw * FEET_TO_METERS);
+      : plausibleElevationM(
+          Math.round(
+            elevUnit === 'm' || elevUnit === 'meter' || elevUnit === 'meters'
+              ? elevRaw
+              : elevRaw * FEET_TO_METERS,
+          ),
+        );
 
   const countryHint = typeof raw.COUNTRY === 'string' ? raw.COUNTRY.trim().toUpperCase() : null;
   const country = inferRegionCode({ latitude, longitude }, countryHint);
@@ -775,9 +811,10 @@ export function classifySynopticResponse(
     return { outcome: 'malformed', httpStatus, summaryCode, stations: [] };
   }
 
+  const responseUnits = isRecord(data.UNITS) ? data.UNITS : null;
   const stations: SynopticParsedStation[] = [];
   for (const row of data.STATION) {
-    const parsed = parseSynopticStationEntry(row);
+    const parsed = parseSynopticStationEntry(row, responseUnits);
     if (parsed) stations.push(parsed);
   }
   return {
@@ -845,25 +882,37 @@ export async function resolveSynopticToken(
 
 export const loadSynopticStation = defineStationAdapter<
   { readonly station: CatalogueStation; readonly token: string },
-  StationAdapterOptions & { readonly synopticUrl?: string; readonly synopticAuthUrl?: string }
+  StationAdapterOptions & {
+    readonly synopticUrl?: string;
+    readonly synopticAuthUrl?: string;
+    readonly withinMinutes?: number;
+  }
 >({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'Synoptic / MesoWest'),
   load: async ({ station, token: rawToken }, { environment, options }) => {
     const token = rawToken.trim();
     if (!token) throw new Error('Synoptic token is empty');
+    const normalizedId = station.nativeId.trim().toUpperCase();
+    const withinMinutes = resolveSynopticWithinMinutes(options.withinMinutes);
+    const scope = await credentialCacheScope(token);
     const url = new URL(options.synopticUrl ?? SYNOPTIC_LATEST_URL);
-    url.searchParams.set('stid', station.nativeId);
+    url.searchParams.set('stid', normalizedId);
+    url.searchParams.set('within', String(withinMinutes));
     url.searchParams.set('units', 'metric');
     url.searchParams.set('token', token);
 
     const text = await fetchUpstreamText(environment, {
       url,
-      cacheKey: `synoptic/latest/${await credentialCacheScope(token)}/${station.nativeId}`,
+      cacheKey: synopticStationCacheKey(scope, withinMinutes, normalizedId),
       cacheTtlSeconds: CACHE_TTL_SECONDS,
-      subject: `Synoptic station ${station.nativeId}`,
+      subject: `Synoptic station ${normalizedId}`,
     });
+    const reading = parseSynopticLatest(text, normalizedId);
+    if (!isRecentObservation(reading.observedAt, environment.now().getTime(), withinMinutes * 60_000)) {
+      throw new Error(`Synoptic observation for ${normalizedId} is older than ${withinMinutes} minutes`);
+    }
     return {
-      reading: parseSynopticLatest(text, station.nativeId),
+      reading,
       history: null,
     };
   },

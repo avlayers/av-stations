@@ -20,6 +20,42 @@ export function catalogueKeys(prefix: string) {
   } as const;
 }
 
+export function catalogueManifestKey(prefix: string): string {
+  return `${prefix}.manifest.json`;
+}
+
+export function revisionCatalogueKeys(prefix: string, revisionId: string) {
+  if (!/^[A-Za-z0-9._-]+$/.test(revisionId) || revisionId === '.' || revisionId === '..') {
+    throw new RangeError(`Invalid catalogue revisionId: ${revisionId}`);
+  }
+  const base = `${prefix}/revisions/${revisionId}`;
+  return {
+    hydrated: `${base}/stations.hydrated.json`,
+    json: `${base}/stations.public.json`,
+    geojson: `${base}/stations.public.geojson`,
+    live: `${base}/stations.live.json.gz`,
+  } as const;
+}
+
+export interface CatalogueRevisionKeys {
+  readonly hydrated: string;
+  readonly json: string;
+  readonly geojson: string;
+  readonly live: string;
+}
+
+export interface CatalogueRevisionPointer {
+  readonly revisionId: string;
+  readonly generatedAt: string;
+  readonly keys: CatalogueRevisionKeys;
+}
+
+export interface CatalogueManifest extends CatalogueRevisionPointer {
+  readonly schemaVersion: 1;
+  readonly publishedAt: string;
+  readonly previous?: CatalogueRevisionPointer | null;
+}
+
 export type PublicCatalogueKind = 'json' | 'geojson' | 'live';
 
 /** Content coding a stored object carries, so the Worker can echo it. */
@@ -74,7 +110,7 @@ export async function getPublicCatalogueObject(
 
 export interface HydratedCatalogueLoaderOptions {
   readonly store: CatalogueObjectStore;
-  readonly key: string;
+  readonly key: string | (() => Promise<string> | string);
   /** How long a loaded document is served before its etag is re-checked. Default: 5 minutes. */
   readonly revalidateMs?: number;
   /** Bound each store refresh, including the initial load. Default: 10 seconds. */
@@ -88,6 +124,7 @@ export interface BackgroundTasks {
 }
 
 interface LoadedCatalogue {
+  readonly key: string;
   readonly doc: StationCatalogueDocument;
   readonly etag: string;
   readonly checkedAt: number;
@@ -110,30 +147,43 @@ export function createHydratedCatalogueLoader(
   const now = options.now ?? Date.now;
   let loaded: LoadedCatalogue | null = null;
   let pending: Promise<StationCatalogueDocument> | null = null;
+  let generation = 0;
+  let appliedGeneration = 0;
 
   async function refresh(): Promise<LoadedCatalogue> {
     const previous = loaded;
-    if (previous) {
-      const head = await options.store.head(options.key);
+    const targetKey = typeof options.key === 'function' ? await options.key() : options.key;
+    if (previous && previous.key === targetKey) {
+      const head = await options.store.head(targetKey);
       if (head && head.httpEtag === previous.etag) {
         return { ...previous, checkedAt: now() };
       }
     }
-    const object = await options.store.get(options.key);
+    const object = await options.store.get(targetKey);
     if (!object || !('body' in object)) {
-      throw new Error(`Hydrated catalogue object is missing: ${options.key}`);
+      throw new Error(`Hydrated catalogue object is missing: ${targetKey}`);
     }
     const doc = parseHydratedCatalogue(await object.text());
-    return { doc, etag: object.httpEtag, checkedAt: now() };
+    return { key: targetKey, doc, etag: object.httpEtag, checkedAt: now() };
   }
 
   function begin(): Promise<StationCatalogueDocument> {
-    const run = refresh().then(next => {
-      loaded = next;
-      return next.doc;
-    }).catch((error: unknown) => {
+    const myGeneration = ++generation;
+    const raw = refresh().then(next => {
+      if (myGeneration > appliedGeneration) {
+        appliedGeneration = myGeneration;
+        loaded = next;
+      }
+      return loaded ? loaded.doc : next.doc;
+    });
+    // Ensure a late rejection after timeout cannot surface as an unhandled rejection.
+    raw.catch(() => {});
+    const run = withDeadline(raw, timeoutMs, 'Catalogue refresh timed out').catch((error: unknown) => {
       if (!loaded) throw error;
-      loaded = { ...loaded, checkedAt: now() };
+      const isTimeout = error instanceof Error && error.message === 'Catalogue refresh timed out';
+      if (!isTimeout && myGeneration > appliedGeneration) {
+        loaded = { ...loaded, checkedAt: now() };
+      }
       return loaded.doc;
     });
     const tracked = run.finally(() => {
@@ -150,14 +200,146 @@ export function createHydratedCatalogueLoader(
       context.waitUntil(current);
       if (loaded) return Promise.resolve(loaded.doc);
     }
-    return withDeadline(current, timeoutMs, 'Catalogue refresh timed out').catch((error: unknown) => {
-      if (error instanceof Error && error.message === 'Catalogue refresh timed out') {
-        if (pending === current) pending = null;
-        if (loaded) return loaded.doc;
-      }
-      throw error;
-    });
+    return current;
   };
+}
+
+export interface RevisionedCatalogueOptions {
+  readonly store: CatalogueObjectStore;
+  readonly prefix: string;
+  /** How long a resolved manifest is cached before its etag is re-checked. Default: 5 minutes. */
+  readonly revalidateMs?: number;
+  /** Bound each store refresh, including the initial load. Default: 10 seconds. */
+  readonly timeoutMs?: number;
+  readonly now?: () => number;
+}
+
+interface LoadedManifestKeys {
+  readonly keys: CatalogueRevisionKeys;
+  readonly etag: string | null;
+  readonly checkedAt: number;
+}
+
+/**
+ * Resolves the active revision from `${prefix}.manifest.json` (falling back to
+ * legacy fixed keys if no manifest has been published yet) so hydrated and
+ * public objects always come from one consistent revision.
+ */
+export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
+  const revalidateMs = options.revalidateMs ?? 300_000;
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  if (!Number.isFinite(revalidateMs) || revalidateMs < 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError('Invalid catalogue cache timings');
+  }
+  const now = options.now ?? Date.now;
+  const manifestKey = catalogueManifestKey(options.prefix);
+  const legacyKeys: CatalogueRevisionKeys = catalogueKeys(options.prefix);
+  let loaded: LoadedManifestKeys | null = null;
+  let pending: Promise<CatalogueRevisionKeys> | null = null;
+  let generation = 0;
+  let appliedGeneration = 0;
+
+  async function refreshKeys(): Promise<LoadedManifestKeys> {
+    const previous = loaded;
+    if (previous) {
+      const head = await options.store.head(manifestKey);
+      if (!head) {
+        return previous.etag === null
+          ? { keys: legacyKeys, etag: null, checkedAt: now() }
+          : { ...previous, checkedAt: now() };
+      }
+      if (head.httpEtag === previous.etag) {
+        return { ...previous, checkedAt: now() };
+      }
+    }
+    const object = await options.store.get(manifestKey);
+    if (!object || !('body' in object)) {
+      if (previous && previous.etag !== null) {
+        return { ...previous, checkedAt: now() };
+      }
+      return { keys: legacyKeys, etag: null, checkedAt: now() };
+    }
+    const manifest = parseCatalogueManifest(await object.text());
+    return { keys: manifest.keys, etag: object.httpEtag, checkedAt: now() };
+  }
+
+  function beginKeys(): Promise<CatalogueRevisionKeys> {
+    const myGeneration = ++generation;
+    const raw = refreshKeys().then(next => {
+      if (myGeneration > appliedGeneration) {
+        appliedGeneration = myGeneration;
+        loaded = next;
+      }
+      return loaded ? loaded.keys : next.keys;
+    });
+    raw.catch(() => {});
+    const run = withDeadline(raw, timeoutMs, 'Catalogue manifest refresh timed out').catch((error: unknown) => {
+      if (!loaded) throw error;
+      const isTimeout = error instanceof Error && error.message === 'Catalogue manifest refresh timed out';
+      if (!isTimeout && myGeneration > appliedGeneration) {
+        loaded = { ...loaded, checkedAt: now() };
+      }
+      return loaded.keys;
+    });
+    const tracked = run.finally(() => {
+      if (pending === tracked) pending = null;
+    });
+    pending = tracked;
+    return tracked;
+  }
+
+  function resolveKeys(context: BackgroundTasks = {}): Promise<CatalogueRevisionKeys> {
+    if (loaded && now() - loaded.checkedAt < revalidateMs) return Promise.resolve(loaded.keys);
+    const current = pending ?? beginKeys();
+    if (context.waitUntil) {
+      context.waitUntil(current);
+      if (loaded) return Promise.resolve(loaded.keys);
+    }
+    return current;
+  }
+
+  const loadHydrated = createHydratedCatalogueLoader({
+    store: options.store,
+    key: () => resolveKeys().then(keys => keys.hydrated),
+    revalidateMs,
+    timeoutMs,
+    now,
+  });
+
+  async function getPublicObject(
+    kind: PublicCatalogueKind,
+    ifNoneMatch: string | null,
+    context?: BackgroundTasks,
+  ): Promise<PublicCatalogueObject | null> {
+    const keys = await resolveKeys(context);
+    return getPublicCatalogueObject(options.store, keys[kind], ifNoneMatch);
+  }
+
+  return { resolveKeys, loadHydrated, getPublicObject };
+}
+
+export function parseCatalogueManifest(text: string): CatalogueManifest {
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('Catalogue manifest must be a JSON object');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (
+    obj.schemaVersion !== 1 ||
+    typeof obj.revisionId !== 'string' || !obj.revisionId ||
+    typeof obj.generatedAt !== 'string' || !obj.generatedAt ||
+    typeof obj.publishedAt !== 'string' || !obj.publishedAt ||
+    typeof obj.keys !== 'object' || obj.keys === null
+  ) {
+    throw new Error('Catalogue manifest has invalid top-level fields');
+  }
+  const keys = obj.keys as Record<string, unknown>;
+  for (const field of ['hydrated', 'json', 'geojson', 'live'] as const) {
+    if (typeof keys[field] !== 'string' || !keys[field]) {
+      throw new Error(`Catalogue manifest is missing key "${field}"`);
+    }
+  }
+  return parsed as CatalogueManifest;
 }
 
 /**

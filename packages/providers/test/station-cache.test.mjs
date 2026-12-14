@@ -312,3 +312,83 @@ test('shared storage never reuses station snapshots across credentials or cache 
   assert.deepEqual(keys, ['first-secret', 'second-secret']);
   assert.ok([...store.values.keys()].every(key => !key.includes('first-secret') && !key.includes('second-secret')));
 });
+
+test('out-of-order 08:00 vs 09:00 station loads never move cached observations backward', { timeout: 1000 }, async () => {
+  let now = anchor;
+  const store = storage();
+  const cache = createStationCache({ ...quiet, now: () => new Date(now), cache: store }, { freshSeconds: 2, maxAgeSeconds: 30 });
+  const meta = station();
+  const obsAt = (iso, speed) => ({
+    ...observation(meta, speed),
+    reading: { ...observation(meta, speed).reading, observedAt: iso },
+  });
+
+  // 1. SWR refresh returning older 08:00 must not overwrite already-cached 09:00.
+  const newer = obsAt('2026-11-05T09:00:00.000Z', 9);
+  const older = obsAt('2026-11-05T08:00:00.000Z', 4);
+  assert.equal((await cache.read('one', meta, async () => newer)).state, 'fill');
+  now += 2_000;
+  const tasks = [];
+  const stale = await cache.read('one', meta, async () => older, { waitUntil: task => tasks.push(task) });
+  assert.equal(stale.state, 'stale');
+  await Promise.all(tasks);
+  assert.equal(store.writes.length, 1, 'older 08:00 reading must not overwrite L2 cache');
+  const afterSwr = await cache.read('one', meta, async () => older);
+  assert.equal(afterSwr.station.reading.observedAt, '2026-11-05T09:00:00.000Z');
+  assert.equal(afterSwr.station.reading.windAvgMps, 9);
+
+  // 2. Concurrent cold fills finishing out-of-order (09:00 finishes before 08:00) keep 09:00.
+  const slowOlder = deferred();
+  const firstCall = cache.read('two', meta, () => slowOlder.promise);
+  const secondCall = cache.read('two', meta, async () => newer);
+  assert.equal((await secondCall).station.reading.observedAt, '2026-11-05T09:00:00.000Z');
+  slowOlder.resolve(older);
+  const lateResult = await firstCall;
+  assert.equal(lateResult.station.reading.observedAt, '2026-11-05T09:00:00.000Z');
+  const finalRead = await cache.read('two', meta, async () => { throw new Error('must serve 09:00 from L1'); });
+  assert.equal(finalRead.state, 'hit');
+  assert.equal(finalRead.station.reading.observedAt, '2026-11-05T09:00:00.000Z');
+
+  // 3. Equal observedAt still refreshes freshUntil cleanly.
+  now += 2_000;
+  const refreshedSame = await cache.read('two', meta, async () => newer);
+  assert.equal(refreshedSame.state, 'fill');
+  assert.equal(refreshedSame.station.reading.observedAt, '2026-11-05T09:00:00.000Z');
+});
+
+test('background station refresh enforces an internal deadline and enters cooldown on timeout', { timeout: 1000 }, async () => {
+  let now = anchor;
+  const store = storage();
+  const cache = createStationCache(
+    { ...quiet, now: () => new Date(now), cache: store },
+    { freshSeconds: 2, maxAgeSeconds: 20, refreshTimeoutMs: 15 },
+  );
+  const meta = station();
+  await cache.read('one', meta, async () => observation(meta, 3));
+  now += 2_000;
+  let loads = 0;
+  const tasks = [];
+  const stale = await cache.read('one', meta, () => {
+    loads += 1;
+    return new Promise(() => {});
+  }, { waitUntil: task => tasks.push(task) });
+  assert.equal(stale.state, 'stale');
+  assert.equal(tasks.length, 1);
+  // waitUntil task settles after refreshTimeoutMs instead of hanging forever.
+  await Promise.all(tasks);
+  assert.equal(loads, 1);
+  // Cooldown prevents immediate retry.
+  await cache.read('one', meta, async () => { loads += 1; return observation(meta, 5); }, { waitUntil: task => tasks.push(task) });
+  assert.equal(loads, 1);
+  // After cooldown, a new refresh succeeds.
+  now += 2_000;
+  const tasks2 = [];
+  await cache.read('one', meta, async () => { loads += 1; return observation(meta, 5); }, { waitUntil: task => tasks2.push(task) });
+  await Promise.all(tasks2);
+  assert.equal(loads, 2);
+  assert.equal((await cache.read('one', meta, async () => observation(meta, 1))).station.reading.windAvgMps, 5);
+
+  for (const invalid of [0, -5, NaN, Infinity]) {
+    assert.throws(() => createStationCache(undefined, { refreshTimeoutMs: invalid }), RangeError);
+  }
+});

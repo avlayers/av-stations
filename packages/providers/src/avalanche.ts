@@ -32,6 +32,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -105,7 +106,7 @@ export function parseAvalancheCanadaStations(text: string): CatalogueStation[] {
     }
 
     const country = inferRegionCode({ latitude, longitude });
-    const elevationM = finiteNumber(row.elevation ?? row.altitude);
+    const elevationM = plausibleElevationM(finiteNumber(row.elevation ?? row.altitude));
     const name =
       typeof row.name === 'string' && row.name.trim()
         ? row.name.trim()
@@ -304,7 +305,10 @@ export function parseSnowObsCurrentGeoJson(
     const solar = finiteNumber(data.solar_radiation);
 
     const elevFt = finiteNumber(props.elevation);
-    const elevationM = elevFt !== null ? Math.round(elevFt * FEET_TO_METERS) : null;
+    const elevationM =
+      elevFt !== null && elevFt > -999 && Math.abs(elevFt) < 1e6
+        ? plausibleElevationM(Math.round(elevFt * FEET_TO_METERS))
+        : null;
     const meta = isRecord(props.meta) ? props.meta : null;
     const region = typeof meta?.state === 'string' && meta.state.trim() ? meta.state.trim() : null;
     const country = inferRegionCode({ latitude, longitude }, 'US');

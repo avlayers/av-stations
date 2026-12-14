@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   INITIAL_SEED_STATIONS,
+  classifySynopticResponse,
   discoverStations,
   filterCatalogueStations,
   loadAwcStation,
@@ -10,9 +11,15 @@ import {
   memoryCache,
   parseAwcMetarEntry,
   parseAwcMetarList,
+  parseEcccSwobStations,
+  parseIemNetworkGeoJson,
   parseOpenWindMapArchive,
+  parseSynopticStationEntry,
+  parseWindsMobiEntry,
+  parseZephyrStations,
   toStationConfig,
 } from '../dist/index.js';
+import { parseClimateNetDeviceList } from '../dist/armenia.js';
 
 const seattle = INITIAL_SEED_STATIONS.find(station => station.uid === 'awc:KSEA');
 const yerevan = INITIAL_SEED_STATIONS.find(station => station.uid === 'awc:UDYZ');
@@ -303,4 +310,195 @@ test('default seeds contain no executable example.com endpoints or public Holfuy
     assert.ok(urls.every(url => !new URL(url).hostname.endsWith('example.com')));
     if (station.vendor === 'holfuy') assert.notEqual(station.locator.requiresPassword, false);
   }
+});
+
+test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elevations, and filter inverted ocean coordinates', () => {
+  // IEM USCRN feet -> meters, and AK_DCP Unix timestamp -> null
+  const uscrnStations = parseIemNetworkGeoJson(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          id: '03047',
+          geometry: { type: 'Point', coordinates: [-110.5, 35.2] },
+          properties: { network: 'USCRN', country: 'US', state: 'AZ', elevation: 2724, sname: 'USCRN Test' },
+        },
+        {
+          id: '03060',
+          geometry: { type: 'Point', coordinates: [-105.5, 40.0] },
+          properties: { network: 'USCRN', country: 'US', state: 'CO', elevation: 8402, sname: 'USCRN High' },
+        },
+        {
+          id: 'BAD99',
+          geometry: { type: 'Point', coordinates: [-105.5, 40.0] },
+          properties: { network: 'USCRN', country: 'US', state: 'CO', elevation: -999, sname: 'USCRN Sentinel' },
+        },
+        {
+          id: 'KNLA2',
+          geometry: { type: 'Point', coordinates: [-149.9, 61.2] },
+          properties: { network: 'AK_DCP', country: 'US', state: 'AK', elevation: 1125158800, sname: 'Timestamp Elev' },
+        },
+      ],
+    }),
+  );
+  assert.equal(uscrnStations.find(s => s.uid === 'iem:USCRN:03047')?.elevationM, 830);
+  assert.equal(uscrnStations.find(s => s.uid === 'iem:USCRN:03060')?.elevationM, 2561);
+  assert.equal(uscrnStations.find(s => s.uid === 'iem:USCRN:BAD99')?.elevationM, null);
+  assert.equal(uscrnStations.find(s => s.uid === 'iem:AK_DCP:KNLA2')?.elevationM, null);
+
+  // AWC feet-as-meters airport elevations (> 4500 m) -> null, valid high AWOS preserved
+  const nowSec = Math.floor(Date.parse('2026-10-26T12:00:00Z') / 1000);
+  for (const [icaoId, elev, expected] of [
+    ['KC24', 8680, null],
+    ['KN24', 7700, null],
+    ['KXNI', 6370, null],
+    ['K0CO', 3804, 3804],
+  ]) {
+    const parsed = parseAwcMetarEntry({
+      icaoId,
+      lat: 37.82,
+      lon: -106.93,
+      elev,
+      obsTime: nowSec,
+      wspd: 10,
+      wdir: 270,
+    });
+    assert.ok(parsed);
+    assert.equal(parsed.station.elevationM, expected, `AWC ${icaoId}`);
+  }
+
+  // Winds.mobi out-of-range altitude and METAR feet-as-meters airport elevation -> null
+  const wmBad = parseWindsMobiEntry({
+    _id: 'wm-bad-alt',
+    loc: { coordinates: [-106.93, 37.82] },
+    alt: 8680,
+  });
+  assert.ok(wmBad);
+  assert.equal(wmBad.station.elevationM, null);
+
+  const wmMetarKxni = parseWindsMobiEntry({
+    _id: 'metar-KXNI',
+    name: 'Zuni Reserv Arpt',
+    'pv-code': 'metar',
+    'pv-id': 'KXNI',
+    loc: { coordinates: [-108.9413, 35.058] },
+    alt: 6370,
+  });
+  assert.ok(wmMetarKxni);
+  assert.equal(wmMetarKxni.station.elevationM, null, 'Winds.mobi METAR >4500 m feet-as-meters must be nulled');
+
+  const wmHighMountain = parseWindsMobiEntry({
+    _id: 'holfuy-9999',
+    name: 'High Peak',
+    'pv-code': 'holfuy',
+    'pv-id': '9999',
+    loc: { coordinates: [-106.93, 37.82] },
+    alt: 5000,
+  });
+  assert.ok(wmHighMountain);
+  assert.equal(wmHighMountain.station.elevationM, 5000, 'Non-METAR high mountain station <= 6500 m preserved');
+
+  // ECCC and Zephyr bound out-of-range elevations to null instead of failing schema validation
+  const ecccStations = parseEcccSwobStations(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          id: 'ECCC1',
+          geometry: { type: 'Point', coordinates: [-123.1, 49.2, 99999] },
+          properties: { iata_id: 'YVR', name: 'Vancouver Bad Elev', elevation: 99999 },
+        },
+        {
+          id: 'ECCC2',
+          geometry: { type: 'Point', coordinates: [-115.5, 51.2, 1400] },
+          properties: { iata_id: 'YBA', name: 'Banff Good Elev', elevation: 1400 },
+        },
+      ],
+    }),
+  );
+  assert.equal(ecccStations.find(s => s.nativeId === 'YVR')?.elevationM, null);
+  assert.equal(ecccStations.find(s => s.nativeId === 'YBA')?.elevationM, 1400);
+
+  const nowMs = Date.parse('2026-10-26T12:00:00Z');
+  const zephyrStations = parseZephyrStations(
+    JSON.stringify([
+      {
+        _id: 'z-bad',
+        name: 'Bad Zephyr',
+        location: { coordinates: [174.78, -41.29] },
+        lastUpdate: '2026-10-26T11:55:00Z',
+        elevation: 1e9,
+      },
+      {
+        _id: 'z-good',
+        name: 'Good Zephyr',
+        location: { coordinates: [174.78, -41.29] },
+        lastUpdate: '2026-10-26T11:55:00Z',
+        elevation: 420,
+      },
+    ]),
+    nowMs,
+  );
+  assert.equal(zephyrStations.find(s => s.nativeId === 'z-bad')?.elevationM, null);
+  assert.equal(zephyrStations.find(s => s.nativeId === 'z-good')?.elevationM, 420);
+
+  // ClimateNet bounds out-of-range altitudes to null instead of failing schema validation
+  const climateNetStations = parseClimateNetDeviceList(
+    JSON.stringify([
+      {
+        generated_id: 'cn-bad',
+        location_en: 'Bad Alt',
+        region_en: 'Kotayk',
+        latitude: 40.3,
+        longitude: 44.7,
+        altitude: 99999,
+      },
+      {
+        generated_id: 'cn-good',
+        location_en: 'Maralik',
+        region_en: 'Shirak',
+        latitude: 40.57,
+        longitude: 43.87,
+        altitude: 1689,
+      },
+    ]),
+  );
+  assert.equal(climateNetStations.find(s => s.nativeId === 'cn-bad')?.elevationM, null);
+  assert.equal(climateNetStations.find(s => s.nativeId === 'cn-good')?.elevationM, 1689);
+
+  // Synoptic FLT_MAX sentinel -> null, Null Island -> dropped, top-level UNITS respected
+  const synClassified = classifySynopticResponse(
+    JSON.stringify({
+      SUMMARY: { RESPONSE_CODE: 1 },
+      UNITS: { elevation: 'ft' },
+      STATION: [
+        { STID: '45190', LATITUDE: '41.5', LONGITUDE: '-81.7', ELEVATION: '3.4028235e38', COUNTRY: 'US' },
+        { STID: 'CNEN7F2', LATITUDE: '0', LONGITUDE: '0', ELEVATION: '3743', COUNTRY: 'US' },
+        { STID: 'GOOD1', LATITUDE: '40.0', LONGITUDE: '-105.2', ELEVATION: '5280', COUNTRY: 'US' },
+      ],
+    }),
+  );
+  assert.equal(synClassified.stations.find(s => s.station.nativeId === '45190')?.station.elevationM, null);
+  assert.equal(synClassified.stations.find(s => s.station.nativeId === 'CNEN7F2'), undefined);
+  assert.equal(synClassified.stations.find(s => s.station.nativeId === 'GOOD1')?.station.elevationM, 1609);
+
+  // parseSynopticStationEntry respects explicit meters unit
+  const synMetric = parseSynopticStationEntry(
+    { STID: 'METRIC1', LATITUDE: '40.0', LONGITUDE: '-105.2', ELEVATION: '1609', COUNTRY: 'US' },
+    { elevation: 'm' },
+  );
+  assert.equal(synMetric?.station.elevationM, 1609);
+
+  // filterCatalogueStations rejects Null Island and inverted ocean points even with country: 'US',
+  // while admitting western Aleutian PASY (+174.12°E) in US.
+  const base = INITIAL_SEED_STATIONS[0];
+  const candidates = [
+    { ...base, uid: 'synoptic:CNEN7F2', vendor: 'synoptic', nativeId: 'CNEN7F2', country: 'US', latitude: 0, longitude: 0 },
+    { ...base, uid: 'synoptic:E7440', vendor: 'synoptic', nativeId: 'E7440', country: 'US', latitude: 88.6905, longitude: 32.459 },
+    { ...base, uid: 'synoptic:F1018', vendor: 'synoptic', nativeId: 'F1018', country: 'US', latitude: -41.86667, longitude: 89.48333 },
+    { ...base, uid: 'synoptic:G0097', vendor: 'synoptic', nativeId: 'G0097', country: 'US', latitude: 46.00302, longitude: -11.93588 },
+    { ...base, uid: 'iem:AK_ASOS:PASY', vendor: 'iem', nativeId: 'AK_ASOS:PASY', country: 'US', latitude: 52.7141, longitude: 174.1169 },
+  ];
+  const kept = filterCatalogueStations(candidates, { regions: ['US'] });
+  assert.deepEqual(kept.map(s => s.uid), ['iem:AK_ASOS:PASY']);
 });

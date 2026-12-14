@@ -13,11 +13,14 @@ import {
   type Position,
 } from '@stations/geography';
 import { REGION_CODES, type RegionCode } from '@stations/geography/regions';
+import { MAX_ELEVATION_M, MIN_ELEVATION_M, plausibleElevationM } from './elevation.ts';
 import type { Landform } from './terrain.ts';
 import { LANDFORMS } from './terrain.ts';
 
 /** Compact tile label for constrained UIs (XCTrack). At most 11 characters. */
 export const SHORT_NAME_MAX_LENGTH = 11;
+
+export { MAX_ELEVATION_M, MIN_ELEVATION_M, plausibleElevationM };
 
 export const CATALOGUE_SCHEMA_VERSION = 1;
 
@@ -146,6 +149,15 @@ export interface ApplyStationOverridesOptions {
   readonly onConflict?: (uid: string, matchedKeys: readonly string[]) => void;
 }
 
+export interface StationRelocation {
+  readonly uid: string;
+  readonly previousLatitude: number;
+  readonly previousLongitude: number;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly distanceKm: number;
+}
+
 export interface StationCatalogueDocument {
   readonly schemaVersion: 1;
   readonly generatedAt: string;
@@ -271,7 +283,7 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
     shortName: shortNameSchema.nullish(),
     latitude: z.number().finite().min(-90).max(90),
     longitude: z.number().finite().min(-180).max(180),
-    elevationM: z.number().finite().nullable(),
+    elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).nullable(),
     country: z.enum(REGION_CODES).nullable(),
     region: z.string().min(1).nullable(),
     timeZone: z.string().min(1).nullable(),
@@ -294,6 +306,10 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
   .refine(station => station.uid === `${station.vendor}:${station.nativeId}`, {
     message: 'uid must match `${vendor}:${nativeId}`',
     path: ['uid'],
+  })
+  .refine(station => !(station.latitude === 0 && station.longitude === 0), {
+    message: 'coordinates must not be Null Island (0, 0)',
+    path: ['latitude'],
   });
 
 export const stationCatalogueSchema: z.ZodType<StationCatalogueDocument> = z.object({
@@ -307,7 +323,7 @@ const stationOverrideSchema: z.ZodType<StationOverride> = z
   .object({
     shortName: shortNameSchema.optional(),
     place: z.enum(STATION_PLACES).optional(),
-    elevationM: z.number().finite().optional(),
+    elevationM: z.number().finite().min(MIN_ELEVATION_M).max(MAX_ELEVATION_M).optional(),
     region: z.string().min(1).optional(),
     latitude: z.number().finite().min(-90).max(90).optional(),
     longitude: z.number().finite().min(-180).max(180).optional(),
@@ -669,6 +685,41 @@ export function deduplicateCatalogueStations(
       };
     })
     .sort((a, b) => compareAscii(a.uid, b.uid));
+}
+
+/**
+ * Detects stations whose coordinates moved by more than `maxDistanceKm`
+ * between a previous catalogue snapshot and a candidate catalogue.
+ */
+export function detectStationRelocations(
+  previous: readonly CatalogueStation[],
+  current: readonly CatalogueStation[],
+  maxDistanceKm = 50,
+): StationRelocation[] {
+  if (!Number.isFinite(maxDistanceKm) || maxDistanceKm < 0) {
+    throw new RangeError('maxDistanceKm must be a finite, non-negative number');
+  }
+  const previousByUid = new Map<string, CatalogueStation>();
+  for (const station of previous) {
+    previousByUid.set(station.uid, station);
+  }
+  const relocations: StationRelocation[] = [];
+  for (const station of current) {
+    const prior = previousByUid.get(station.uid);
+    if (!prior) continue;
+    const movedKm = distanceKm(prior, station);
+    if (Number.isFinite(movedKm) && movedKm > maxDistanceKm) {
+      relocations.push({
+        uid: station.uid,
+        previousLatitude: prior.latitude,
+        previousLongitude: prior.longitude,
+        latitude: station.latitude,
+        longitude: station.longitude,
+        distanceKm: Math.round(movedKm * 10) / 10,
+      });
+    }
+  }
+  return relocations.sort((a, b) => b.distanceKm - a.distanceKm || compareAscii(a.uid, b.uid));
 }
 
 /**

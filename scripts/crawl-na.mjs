@@ -11,6 +11,7 @@ import {
   catalogueToGeoJson,
   defaultCategoryForVendor,
   defaultPlaceForStation,
+  detectStationRelocations,
   enrichStationsWithLaunches,
   parseCatalogueStation,
   parseStationOverrides,
@@ -38,6 +39,7 @@ import {
   toStationConfigs,
   unwrapAggregatorStation,
 } from '@stations/providers';
+import { annotateTerrain } from './annotate-terrain.mjs';
 import { RUN_STATE_FILE } from './sync-crawl-checkpoints.mjs';
 import { loadDotEnv } from './workspace.mjs';
 
@@ -509,10 +511,19 @@ export async function crawlCatalogue(options = {}) {
   const loadFeed = options.loadFeed ?? loadStationFeed;
   const verifySampleSize = options.verifySampleSize ?? DEFAULT_VERIFY_SAMPLE_SIZE;
   let previousArtifacts = [];
+  let previousStations = Array.isArray(options.previousStations) ? options.previousStations : [];
   try {
     previousArtifacts = Object.keys(JSON.parse(readFileSync(resolve(outDir, 'manifest.json'), 'utf8')).artifacts ?? {});
   } catch {
     // A missing or invalid old manifest has no authority over existing files.
+  }
+  if (!options.previousStations && existsSync(resolve(outDir, 'stations.json'))) {
+    try {
+      const priorCatalogue = JSON.parse(readFileSync(resolve(outDir, 'stations.json'), 'utf8'));
+      if (Array.isArray(priorCatalogue?.stations)) previousStations = priorCatalogue.stations;
+    } catch {
+      // Ignore unreadable prior catalogue.
+    }
   }
   const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
   const publish = (path, bytes, detail = {}) => {
@@ -672,11 +683,38 @@ export async function crawlCatalogue(options = {}) {
       onConflict: (uid, keys) => log(`override conflict for ${uid}: ${keys.join(', ')}`),
     });
   }
-  if (existsSync(DEFAULT_LANDFORMS_PATH)) {
-    const saved = JSON.parse(readFileSync(DEFAULT_LANDFORMS_PATH, 'utf8'));
+  const landformsPath =
+    options.landforms === undefined
+      ? DEFAULT_LANDFORMS_PATH
+      : resolve(options.landforms);
+  const relocations =
+    previousStations.length > 0 ? detectStationRelocations(previousStations, stations, 50) : [];
+  if (relocations.length > 0) {
+    log(
+      `[warn] ${relocations.length} station(s) relocated > 50 km since previous catalogue: ` +
+        relocations
+          .slice(0, 10)
+          .map(item => `${item.uid} (${item.distanceKm} km)`)
+          .join(', '),
+    );
+  }
+  let landformSamples = null;
+  if (options.annotateTerrain && !options.offline) {
+    const annotated = await annotateTerrain({
+      stations,
+      outPath: landformsPath,
+      incremental: true,
+      log,
+    });
+    landformSamples = annotated.document.stations;
+  } else if (existsSync(landformsPath)) {
+    const saved = JSON.parse(readFileSync(landformsPath, 'utf8'));
     if (saved?.schemaVersion === 1 && saved.stations) {
-      stations = applyLandforms(stations, saved.stations);
+      landformSamples = saved.stations;
     }
+  }
+  if (landformSamples) {
+    stations = applyLandforms(stations, landformSamples);
   }
   const publicStations = stations.map(toPublicCatalogueStation);
   const document = toPublicStationCatalogue({ schemaVersion: CATALOGUE_SCHEMA_VERSION,
@@ -721,6 +759,7 @@ export async function crawlCatalogue(options = {}) {
     launchCorridorStations: corridorStations.length, launchesIndexed: launches.length,
     countsByRegion: regionCounts, countsByCategory: categoryCounts, countsByPlace: placeCounts,
     countsByVendor: finalVendorCounts,
+    ...(relocations.length > 0 ? { relocatedStations: relocations } : {}),
     rawCrawledByVendor: vendorCounts, vendorRuns, artifacts,
   };
   writeAtomic(resolve(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -745,11 +784,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     resume: { type: 'boolean', default: false },
     'carry-forward': { type: 'boolean', default: false },
     'require-launches': { type: 'boolean', default: false },
+    'annotate-terrain': { type: 'boolean', default: false },
     maxLaunchKm: { type: 'string', default: '50' }, corridorKm: { type: 'string', default: '25' },
   } });
   await crawlCatalogue({ ...args,
     carryForward: args['carry-forward'],
     requireLaunches: args['require-launches'],
+    annotateTerrain: args['annotate-terrain'],
     regions: uniqueSelection(args.regions.toUpperCase(), isRegionCode, 'regions'),
     vendors: args.vendors === undefined ? undefined : uniqueSelection(args.vendors.toLowerCase(), vendor => Object.hasOwn(PROVIDERS, vendor), 'vendors'),
   });

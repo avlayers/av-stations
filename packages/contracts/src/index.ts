@@ -67,6 +67,8 @@ export type {
 
 export {
   CATALOGUE_SCHEMA_VERSION,
+  MAX_ELEVATION_M,
+  MIN_ELEVATION_M,
   SHORT_NAME_MAX_LENGTH,
   STATION_CATEGORIES,
   STATION_PLACES,
@@ -76,6 +78,7 @@ export {
   deduplicateCatalogueStations,
   defaultCategoryForVendor,
   defaultPlaceForStation,
+  detectStationRelocations,
   enrichStationsWithLaunches,
   formatStationUid,
   isStationCategory,
@@ -87,6 +90,7 @@ export {
   parseStationCatalogueJson,
   parseStationOverrides,
   parseStationUid,
+  plausibleElevationM,
   stationCatalogueSchema,
   stationLaunchContextSchema,
   stationOverridesSchema,
@@ -95,6 +99,7 @@ export {
 export {
   LANDFORMS,
   TERRAIN_CONTEXT_RADIUS_M,
+  TERRAIN_MAX_DRIFT_KM,
   TERRAIN_RADIUS_M,
   applyLandforms,
   classifyLandform,
@@ -116,6 +121,7 @@ export type {
   StationOverride,
   StationOverridesDocument,
   StationPlace,
+  StationRelocation,
   StationVendor,
 } from './catalogue.ts';
 

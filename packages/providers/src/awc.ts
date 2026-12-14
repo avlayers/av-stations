@@ -29,6 +29,7 @@ import {
   MAX_FUTURE_SKEW_MS,
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -48,6 +49,12 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 export const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const CACHE_TTL_SECONDS = 120;
+/** Highest commercial aerodrome on Earth is ~4,411 m; higher AWC values are feet-as-meters corruption. */
+const MAX_AIRPORT_ELEVATION_M = 4500;
+
+export function awcStationCacheKey(nativeId: string): string {
+  return `awc/metar/${nativeId.trim().toUpperCase()}`;
+}
 
 export type AwcStationConfig = {
   readonly station: CatalogueStation;
@@ -76,7 +83,11 @@ export function parseAwcMetarEntry(raw: unknown): AwcParsedMetar | null {
   const country = inferRegionCode({ latitude, longitude });
   const name =
     typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name.trim() : icaoId;
-  const elevationM = finiteNumber(raw.elev);
+  const elevRaw = finiteNumber(raw.elev);
+  const elevationM =
+    elevRaw !== null && elevRaw <= MAX_AIRPORT_ELEVATION_M
+      ? plausibleElevationM(elevRaw)
+      : null;
 
   const station: CatalogueStation = {
     uid: formatStationUid('awc', icaoId),
@@ -178,22 +189,22 @@ export function parseAwcMetarList(
 export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterOptions>({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'NOAA AWC METAR'),
   load: async ({ station }, { environment, options }) => {
+    const normalizedId = station.nativeId.trim().toUpperCase();
     const url = new URL(options.metarUrl ?? AWC_METAR_URL);
-    url.searchParams.set('ids', station.nativeId);
+    url.searchParams.set('ids', normalizedId);
     url.searchParams.set('format', 'json');
 
     const text = await fetchUpstreamText(environment, {
       url,
-      cacheKey: `awc/metar/${station.nativeId}`,
+      cacheKey: awcStationCacheKey(normalizedId),
       cacheTtlSeconds: CACHE_TTL_SECONDS,
-      subject: `AWC METAR ${station.nativeId}`,
+      subject: `AWC METAR ${normalizedId}`,
     });
     const nowMs = environment.now().getTime();
-    const expectedId = station.nativeId.toUpperCase();
     let parsed: AwcParsedMetar | null = null;
     let newestMs = -Infinity;
     for (const entry of parseAwcMetarList(text)) {
-      if (entry.station.nativeId !== expectedId) continue;
+      if (entry.station.nativeId !== normalizedId) continue;
       const obsMs = Date.parse(entry.reading.observedAt);
       if (!Number.isFinite(obsMs) || obsMs > nowMs + MAX_FUTURE_SKEW_MS) continue;
       if (obsMs > newestMs) {
@@ -202,7 +213,7 @@ export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterO
       }
     }
     if (!parsed) {
-      throw new Error(`AWC returned no METAR observation for ${station.nativeId}`);
+      throw new Error(`AWC returned no METAR observation for ${normalizedId}`);
     }
     return {
       reading: parsed.reading,

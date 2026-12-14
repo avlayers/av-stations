@@ -12,15 +12,21 @@
  *
  * Usage: node scripts/export-deploy-catalogue.mjs [--upload | --local] [--out <dir>] [--min-stations <n>]
  */
+import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { catalogueToGeoJson, toPublicStationCatalogue } from '@stations/contracts';
 import { toLiveCatalogueDocument } from '@stations/providers';
-import { catalogueKeys } from '../deploy/worker/catalogue.ts';
+import {
+  catalogueKeys,
+  catalogueManifestKey,
+  parseCatalogueManifest,
+  revisionCatalogueKeys,
+} from '../deploy/worker/catalogue.ts';
 import {
   DEFAULT_MIN_LAUNCHES_INDEXED,
   evaluatePublicationGates,
@@ -50,6 +56,56 @@ const FILE_NAMES = {
   live: 'stations.live.json.gz',
 };
 
+const REQUIRED_VENDOR_LOCATORS = {
+  windnerd: {
+    fields: ['locationId'],
+    valid: loc => Number.isSafeInteger(Number(loc.locationId)) && Number(loc.locationId) > 0,
+  },
+  campbell: {
+    fields: ['baseUrl'],
+    valid: loc => typeof loc.baseUrl === 'string' && loc.baseUrl.trim().length > 0,
+  },
+  conagua: {
+    fields: ['endpointUrl'],
+    valid: loc => typeof loc.endpointUrl === 'string' && loc.endpointUrl.trim().length > 0,
+  },
+  hilltop: {
+    fields: ['baseUrl', 'siteName'],
+    valid: loc =>
+      typeof loc.baseUrl === 'string' && loc.baseUrl.trim().length > 0 &&
+      typeof loc.siteName === 'string' && loc.siteName.trim().length > 0,
+  },
+};
+
+function validateVendorLocators(stations) {
+  const byVendor = new Map();
+  for (const station of stations) {
+    const list = byVendor.get(station.vendor) ?? [];
+    list.push(station);
+    byVendor.set(station.vendor, list);
+  }
+  const failures = [];
+  for (const [vendor, list] of [...byVendor.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const hydrated = list.filter(station => Object.keys(station.locator ?? {}).length > 0).length;
+    if (hydrated === 0) {
+      failures.push(`vendor "${vendor}" has 0 of ${list.length} stations carrying a locator`);
+      continue;
+    }
+    const rule = REQUIRED_VENDOR_LOCATORS[vendor];
+    if (rule) {
+      const missing = list.filter(station => !rule.valid(station.locator ?? {})).length;
+      if (missing > 0) {
+        failures.push(
+          `vendor "${vendor}" has ${missing} of ${list.length} stations missing required locator fields (${rule.fields.join(', ')})`,
+        );
+      }
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`Per-vendor locator validation failed:\n- ${failures.join('\n- ')}`);
+  }
+}
+
 /**
  * Serializes one hydrated catalogue into the four deploy artifacts. The public
  * documents are produced by the same contract functions the crawler and the API
@@ -75,6 +131,9 @@ export function buildDeployArtifacts(catalogue, {
       `Only ${hydratedCount} of ${count} stations carry a locator; live adapters need the ` +
       '.cache/stations-crawl/ checkpoints (node scripts/sync-crawl-checkpoints.mjs --restore)',
     );
+  }
+  if (minHydratedShare > 0) {
+    validateVendorLocators(catalogue.stations);
   }
   const document = {
     schemaVersion: catalogue.schemaVersion,
@@ -141,26 +200,158 @@ function putObject(options) {
   if (result.status !== 0) throw new Error(`wrangler r2 object put failed for ${options.bucket}/${options.key}`);
 }
 
-function fetchDeployedPublicCatalogue({ bucket, key, log = console.log }) {
-  const dir = mkdtempSync(join(tmpdir(), 'stations-deployed-'));
-  const file = join(dir, 'stations.public.json');
+function getObjectBytes({ bucket, key, mode }) {
+  const dir = mkdtempSync(join(tmpdir(), 'stations-r2-get-'));
+  const file = join(dir, 'object.bin');
   try {
     const result = wrangler(
-      ['r2', 'object', 'get', `${bucket}/${key}`, '--file', file, '--remote'],
+      ['r2', 'object', 'get', `${bucket}/${key}`, '--file', file, mode === 'remote' ? '--remote' : '--local'],
       { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' },
     );
     if (result.status !== 0) {
-      if (isMissingObject(`${result.stdout}\n${result.stderr}`)) {
-        log(`No deployed catalogue at ${bucket}/${key}; falling back to local baseline if provided`);
-        return null;
-      }
+      if (isMissingObject(`${result.stdout}\n${result.stderr}`)) return null;
       process.stderr.write(`${result.stdout ?? ''}${result.stderr ?? ''}`);
       throw new Error(`wrangler r2 object get failed for ${bucket}/${key}`);
     }
-    return JSON.parse(readFileSync(file, 'utf8'));
+    return readFileSync(file);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+export function computeRevisionId(generatedAt, artifacts) {
+  const hash = createHash('sha256');
+  for (const artifact of artifacts) {
+    hash.update(artifact.kind);
+    hash.update('\0');
+    hash.update(artifact.bytes ?? Buffer.from(artifact.text, 'utf8'));
+    hash.update('\0');
+  }
+  const stamp =
+    String(generatedAt)
+      .replace(/\.\d+Z$/, 'Z')
+      .replace(/[^A-Za-z0-9]/g, '')
+      .slice(0, 20) || 'rev';
+  return `${stamp}-${hash.digest('hex').slice(0, 12)}`;
+}
+
+export function verifyUploadedArtifact(artifact, downloadedBytes, expectedGeneratedAt, expectedLiveStations) {
+  if (!Buffer.isBuffer(downloadedBytes) || downloadedBytes.byteLength === 0) {
+    throw new Error(`Uploaded artifact "${artifact.kind}" is missing or empty`);
+  }
+  const expectedBytes = artifact.bytes ?? Buffer.from(artifact.text, 'utf8');
+  if (sha256Hex(downloadedBytes) !== sha256Hex(expectedBytes)) {
+    throw new Error(`Uploaded artifact "${artifact.kind}" failed SHA-256 verification`);
+  }
+  if (artifact.kind === 'live') {
+    const raw = gunzipSync(downloadedBytes).toString('utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed.generatedAt !== expectedGeneratedAt || !Array.isArray(parsed.stations) || parsed.stations.length !== expectedLiveStations) {
+      throw new Error('Uploaded artifact "live" failed decompressed content verification');
+    }
+    return;
+  }
+  const parsed = JSON.parse(downloadedBytes.toString('utf8'));
+  if (parsed.generatedAt !== expectedGeneratedAt) {
+    throw new Error(`Uploaded artifact "${artifact.kind}" generatedAt mismatch`);
+  }
+}
+
+export function publishRevisionedArtifacts({
+  bucket,
+  prefix,
+  mode,
+  built,
+  written,
+  outDir,
+  putObjectFn = putObject,
+  getObjectFn = getObjectBytes,
+  now = () => new Date(),
+  log = console.log,
+}) {
+  const revisionId = computeRevisionId(built.generatedAt, built.artifacts);
+  const revKeys = revisionCatalogueKeys(prefix, revisionId);
+  const manifestKey = catalogueManifestKey(prefix);
+
+  let previous = null;
+  const existingManifestBytes = getObjectFn({ bucket, key: manifestKey, mode });
+  if (existingManifestBytes) {
+    try {
+      const existing = parseCatalogueManifest(existingManifestBytes.toString('utf8'));
+      previous =
+        existing.revisionId !== revisionId
+          ? { revisionId: existing.revisionId, generatedAt: existing.generatedAt, keys: existing.keys }
+          : (existing.previous ?? null);
+    } catch {
+      previous = null;
+    }
+  }
+
+  const uploaded = [];
+  for (const artifact of written) {
+    const key = revKeys[artifact.kind];
+    log(`Uploading ${bucket}/${key} (${mode})`);
+    putObjectFn({
+      bucket,
+      key,
+      file: artifact.file,
+      contentType: artifact.contentType,
+      contentEncoding: artifact.contentEncoding,
+      mode,
+    });
+    uploaded.push({ ...artifact, key });
+  }
+
+  for (const artifact of uploaded) {
+    log(`Verifying ${bucket}/${artifact.key} (${mode})`);
+    const downloaded = getObjectFn({ bucket, key: artifact.key, mode });
+    verifyUploadedArtifact(artifact, downloaded, built.generatedAt, built.liveStations);
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    revisionId,
+    generatedAt: built.generatedAt,
+    publishedAt: now().toISOString(),
+    keys: revKeys,
+    previous,
+  };
+  const manifestFile = resolve(outDir, 'stations.manifest.json');
+  writePrivate(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  log(`Switching active manifest ${bucket}/${manifestKey} -> ${revisionId} (${mode})`);
+  putObjectFn({
+    bucket,
+    key: manifestKey,
+    file: manifestFile,
+    contentType: 'application/json; charset=utf-8',
+    mode,
+  });
+
+  return { revisionId, manifestKey, manifest, keys: revKeys, artifacts: uploaded };
+}
+
+function fetchDeployedPublicCatalogue({ bucket, prefix, log = console.log, getObjectFn = getObjectBytes }) {
+  const manifestKey = catalogueManifestKey(prefix);
+  const legacyKeys = catalogueKeys(prefix);
+  let targetKey = legacyKeys.json;
+  const manifestBytes = getObjectFn({ bucket, key: manifestKey, mode: 'remote' });
+  if (manifestBytes) {
+    try {
+      targetKey = parseCatalogueManifest(manifestBytes.toString('utf8')).keys.json;
+    } catch {
+      targetKey = legacyKeys.json;
+    }
+  }
+  const bytes = getObjectFn({ bucket, key: targetKey, mode: 'remote' });
+  if (!bytes) {
+    log(`No deployed catalogue at ${bucket}/${targetKey}; falling back to local baseline if provided`);
+    return null;
+  }
+  return JSON.parse(bytes.toString('utf8'));
 }
 
 export function exportDeployCatalogue({
@@ -175,17 +366,20 @@ export function exportDeployCatalogue({
   reportFile = null,
   githubOutput = process.env.GITHUB_OUTPUT ?? null,
   log = console.log,
+  putObjectFn = putObject,
+  getObjectFn = getObjectBytes,
+  catalogue: providedCatalogue = null,
 } = {}) {
   const target = readWorkerConfig();
   const keys = catalogueKeys(target.prefix);
-  const catalogue = loadExplorerCatalogue({ full: true });
+  const catalogue = providedCatalogue ?? loadExplorerCatalogue({ full: true, strictCheckpoints: true });
   const manifest = manifestPath && existsSync(manifestPath)
     ? JSON.parse(readFileSync(manifestPath, 'utf8'))
     : null;
 
   let baseline = null;
   if (compareDeployed && mode === 'remote') {
-    baseline = fetchDeployedPublicCatalogue({ bucket: target.bucket, key: keys.json, log });
+    baseline = fetchDeployedPublicCatalogue({ bucket: target.bucket, prefix: target.prefix, log, getObjectFn });
   }
   if (!baseline && baselinePath && existsSync(baselinePath)) {
     baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
@@ -230,20 +424,27 @@ export function exportDeployCatalogue({
     log(`  ${FILE_NAMES[artifact.kind]}  ${(Buffer.byteLength(content) / 1_048_576).toFixed(1)} MiB`);
     written.push({ ...artifact, file, key: keys[artifact.kind] });
   }
+  let published = null;
   if (mode) {
-    for (const artifact of written) {
-      log(`Uploading ${target.bucket}/${artifact.key} (${mode})`);
-      putObject({
-        bucket: target.bucket,
-        key: artifact.key,
-        file: artifact.file,
-        contentType: artifact.contentType,
-        contentEncoding: artifact.contentEncoding,
-        mode,
-      });
-    }
+    published = publishRevisionedArtifacts({
+      bucket: target.bucket,
+      prefix: target.prefix,
+      mode,
+      built,
+      written,
+      outDir,
+      putObjectFn,
+      getObjectFn,
+      log,
+    });
   }
-  return { ...built, artifacts: written, target, gateReport };
+  return {
+    ...built,
+    artifacts: published ? published.artifacts : written,
+    target,
+    gateReport,
+    ...(published ? { revisionId: published.revisionId, manifestKey: published.manifestKey, manifest: published.manifest } : {}),
+  };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

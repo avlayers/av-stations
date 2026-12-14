@@ -27,6 +27,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -92,7 +93,8 @@ export function parseEcccSwobStations(text: string): CatalogueStation[] {
     if (!nativeId) continue;
 
     const country = inferRegionCode({ latitude, longitude }, 'CA');
-    const elevationM = finiteNumber(props.elevation ?? coords[2]);
+    const elevRaw = finiteNumber(props.elevation ?? coords[2]);
+    const elevationM = elevRaw !== null ? plausibleElevationM(Math.round(elevRaw)) : null;
     const name =
       (typeof props.name === 'string' && props.name.trim()) ||
       (typeof props.stn_nam === 'string' && props.stn_nam.trim()) ||
@@ -108,7 +110,7 @@ export function parseEcccSwobStations(text: string): CatalogueStation[] {
       name,
       latitude,
       longitude,
-      elevationM: elevationM !== null ? Math.round(elevationM) : null,
+      elevationM,
       country,
       region: typeof props.province_territory === 'string' ? props.province_territory : typeof props.prov === 'string' ? props.prov : null,
       timeZone: null,

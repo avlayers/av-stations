@@ -1,4 +1,4 @@
-import { validPosition, type Bounds, type Coverage, type Position } from './index.ts';
+import { coversPoint, validPosition, type Bounds, type Coverage, type Position } from './index.ts';
 
 export const REGION_CODES = ['US', 'CA', 'MX', 'AM', 'NZ'] as const;
 export type RegionCode = (typeof REGION_CODES)[number];
@@ -17,7 +17,8 @@ export interface RegionDescriptor {
 }
 
 const US_CONUS_BOUNDS: Bounds = [-125.0, 24.39, -66.93, 49.38];
-const US_ALASKA_BOUNDS: Bounds = [-179.15, 51.21, -129.97, 71.39];
+/** Alaska including western Aleutians across the antimeridian (e.g. Shemya/Attu). */
+const US_ALASKA_BOUNDS: Bounds = [172.0, 51.21, -129.97, 71.39];
 const US_HAWAII_BOUNDS: Bounds = [-160.25, 18.91, -154.80, 22.24];
 const US_CARIBBEAN_BOUNDS: Bounds = [-67.95, 17.62, -64.56, 18.52];
 
@@ -35,7 +36,8 @@ export const REGIONS: Readonly<Record<RegionCode, RegionDescriptor>> = {
     code: 'US',
     name: 'United States',
     defaultTimeZone: 'America/New_York',
-    envelope: [-179.15, 17.62, -64.56, 71.39],
+    // west > east: envelope crosses the antimeridian to include western Aleutians.
+    envelope: [172.0, 17.62, -64.56, 71.39],
     coverage: {
       kind: 'union',
       areas: [
@@ -117,9 +119,10 @@ export function coverageForRegions(codes: readonly RegionCode[]): Coverage {
  * Returns null without a supported explicit country hint or for invalid positions.
  */
 export function inferRegionCode(point: Position, declaredCountry?: string | null): RegionCode | null {
-  if (!validPosition(point)) return null;
+  if (!validPosition(point) || (point.latitude === 0 && point.longitude === 0)) return null;
   const normalized = declaredCountry?.trim().toUpperCase();
-  return isRegionCode(normalized) ? normalized : null;
+  if (!isRegionCode(normalized)) return null;
+  return coversPoint(REGIONS[normalized].coverage, point) ? normalized : null;
 }
 
 export function inRegion(code: RegionCode, point: Position, declaredCountry?: string | null): boolean {

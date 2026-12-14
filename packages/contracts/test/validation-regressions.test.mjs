@@ -4,8 +4,10 @@ import {
   applyStationOverrides,
   catalogueStationSchema, parseCatalogueStation, parseStationCatalogue,
   parseStationOverrides,
+  plausibleElevationM,
   serializeCatalogueNdjson, toPublicCatalogueStation, toPublicStationCatalogue,
   applyLandforms, classifyLandform, deduplicateCatalogueStations, defaultPlaceForStation,
+  detectStationRelocations,
   enrichStationsWithLaunches,
   parseCatalogueNdjson,
   SHORT_NAME_MAX_LENGTH,
@@ -336,4 +338,112 @@ test('network-qualified IEM airport IDs still deduplicate with direct aviation p
   const caIem = record('iem', 'CA_ASOS:CYVR', { country: 'CA', locator: { network: 'CA_ASOS', stationId: 'CYVR' } });
   assert.equal(deduplicateCatalogueStations([caAwc, caIem]).length, 1);
   assert.equal(deduplicateCatalogueStations([awc, { ...iem, locator: { network: 'WA_DCP', stationId: 'SEA' } }]).length, 2);
+});
+
+test('catalogueStationSchema and plausibleElevationM enforce [-450, 6500] m bounds and reject Null Island', () => {
+  assert.equal(plausibleElevationM(-450), -450);
+  assert.equal(plausibleElevationM(0), 0);
+  assert.equal(plausibleElevationM(6500), 6500);
+  assert.equal(plausibleElevationM(-451), null);
+  assert.equal(plausibleElevationM(-5371), null);
+  assert.equal(plausibleElevationM(6501), null);
+  assert.equal(plausibleElevationM(1.037e38), null);
+  assert.equal(plausibleElevationM(1_125_158_800), null);
+
+  assert.ok(parseCatalogueStation({ ...station, elevationM: -450 }));
+  assert.ok(parseCatalogueStation({ ...station, elevationM: 6500 }));
+  assert.equal(parseCatalogueStation({ ...station, elevationM: -451 }), null);
+  assert.equal(parseCatalogueStation({ ...station, elevationM: -5371 }), null);
+  assert.equal(parseCatalogueStation({ ...station, elevationM: 6501 }), null);
+  assert.equal(parseCatalogueStation({ ...station, elevationM: 1.037e38 }), null);
+  assert.equal(parseCatalogueStation({ ...station, elevationM: 1_125_158_800 }), null);
+  assert.equal(parseCatalogueStation({ ...station, latitude: 0, longitude: 0 }), null);
+});
+
+test('applyLandforms excludes marine buoys, guards negative bathymetry, and invalidates moved stations (>250 m)', () => {
+  const buoy = record('ndbc', '41048', {
+    category: 'marine',
+    latitude: 31.878,
+    longitude: -69.722,
+    elevationM: null,
+  });
+  const bridge = record('iem', 'CA_DCP:GGBC1', {
+    category: 'mountain',
+    latitude: 37.8187,
+    longitude: -122.4784,
+    elevationM: null,
+  });
+  // C4629 relocated 2,802 km from OH (41.4, -81.7) to UT (40.76, -111.89)
+  const c4629Moved = record('synoptic', 'C4629', {
+    category: 'pws',
+    latitude: 40.76,
+    longitude: -111.89,
+    elevationM: null,
+  });
+  // F7258 moved 2,802 km from UT to OH
+  const f7258Moved = record('synoptic', 'F7258', {
+    category: 'pws',
+    latitude: 41.4,
+    longitude: -81.7,
+    elevationM: null,
+  });
+  // Minor GPS jitter (<250 m) keeps its landform
+  const jittered = record('synoptic', 'JITTER1', {
+    category: 'pws',
+    latitude: 40.001,
+    longitude: -105.0,
+    elevationM: null,
+  });
+
+  const [buoyOut, bridgeOut, c4629Out, f7258Out, jitteredOut] = applyLandforms(
+    [buoy, bridge, c4629Moved, f7258Moved, jittered],
+    {
+      'ndbc:41048': { landform: 'flat', tpiM: 0, elevationM: -5371, latitude: 31.878, longitude: -69.722 },
+      'iem:CA_DCP:GGBC1': { landform: 'valley', tpiM: -50, elevationM: -95, latitude: 37.8187, longitude: -122.4784 },
+      'synoptic:C4629': { landform: 'flat', tpiM: 2, elevationM: 210, latitude: 41.4, longitude: -81.7 },
+      'synoptic:F7258': { landform: 'ridge', tpiM: 120, elevationM: 1600, latitude: 40.76, longitude: -111.89 },
+      'synoptic:JITTER1': { landform: 'slope', tpiM: 15, elevationM: 1520, latitude: 40.0, longitude: -105.0 },
+    },
+  );
+
+  assert.equal(buoyOut.landform, null);
+  assert.equal(buoyOut.tpiM, null);
+  assert.equal(buoyOut.elevationM, null);
+
+  assert.equal(bridgeOut.landform, 'valley');
+  assert.equal(bridgeOut.elevationM, null, 'negative bathymetry must not backfill elevationM');
+
+  assert.equal(c4629Out.landform, null, 'relocated C4629 must invalidate stale OH landform');
+  assert.equal(c4629Out.tpiM, null);
+  assert.equal(c4629Out.elevationM, null);
+
+  assert.equal(f7258Out.landform, null, 'relocated F7258 must invalidate stale UT landform');
+  assert.equal(f7258Out.tpiM, null);
+  assert.equal(f7258Out.elevationM, null);
+
+  assert.equal(jitteredOut.landform, 'slope');
+  assert.equal(jitteredOut.elevationM, 1520);
+});
+
+test('detectStationRelocations flags stations moved > 50 km and ignores small drifts', () => {
+  const prev = [
+    record('synoptic', 'C4629', { latitude: 41.4, longitude: -81.7 }),
+    record('synoptic', 'F7258', { latitude: 40.76, longitude: -111.89 }),
+    record('synoptic', 'STEADY', { latitude: 40.0, longitude: -105.0 }),
+  ];
+  const next = [
+    record('synoptic', 'C4629', { latitude: 40.76, longitude: -111.89 }),
+    record('synoptic', 'F7258', { latitude: 41.4, longitude: -81.7 }),
+    record('synoptic', 'STEADY', { latitude: 40.05, longitude: -105.0 }),
+  ];
+  const relocations = detectStationRelocations(prev, next, 50);
+  assert.equal(relocations.length, 2);
+  assert.deepEqual(relocations.map(r => r.uid).sort(), ['synoptic:C4629', 'synoptic:F7258']);
+  assert.ok(relocations.every(r => r.distanceKm > 2500));
+});
+
+test('terrain module has no circular runtime dependency on catalogue module', async () => {
+  const terrain = await import('../dist/terrain.js');
+  assert.deepEqual([...terrain.LANDFORMS], ['summit', 'ridge', 'slope', 'valley', 'flat']);
+  assert.equal(typeof terrain.applyLandforms, 'function');
 });

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  REGIONS,
   containsPoint,
+  coversPoint,
   boundsIntersect,
   parseBoundsParam,
   tileBounds,
@@ -108,6 +110,23 @@ test('country resolution preserves metadata and does not guess from overlapping 
     assert.equal(inferRegionCode(point, 'GB'), null);
   }
   assert.equal(inferRegionCode({ latitude: 95, longitude: 0 }, 'US'), null);
+});
+
+test('US region covers western Aleutians across 180° and rejects Null Island / inverted ocean points', () => {
+  const pasy = { latitude: 52.7141, longitude: 174.1169 }; // iem:AK_ASOS:PASY Shemya AFB
+  assert.equal(coversPoint(REGIONS.US.coverage, pasy), true);
+  assert.equal(containsPoint(REGIONS.US.envelope, pasy), true);
+  assert.equal(inferRegionCode(pasy, 'US'), 'US');
+
+  for (const bogus of [
+    { latitude: 0, longitude: 0 }, // Null Island
+    { latitude: 88.6905, longitude: 32.459 }, // Arctic Ocean (E7440)
+    { latitude: -41.86667, longitude: 89.48333 }, // Indian Ocean (F1018)
+    { latitude: 46.00302, longitude: -11.93588 }, // Bay of Biscay (G0097)
+  ]) {
+    assert.equal(coversPoint(REGIONS.US.coverage, bogus), false);
+    assert.equal(inferRegionCode(bogus, 'US'), null);
+  }
 });
 
 

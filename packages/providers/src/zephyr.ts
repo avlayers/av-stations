@@ -9,6 +9,7 @@ import {
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
@@ -91,7 +92,7 @@ export function parseZephyrStations(text: string, nowMs: number): CatalogueStati
     if (type && Object.hasOwn(ZEPHYR_DIRECT_TYPE_MAP, type)) continue;
     const externalId = typeof row.externalId === 'string' ? row.externalId.trim() : null;
     const externalLink = typeof row.externalLink === 'string' ? row.externalLink.trim() : null;
-    const elevationM = finiteNumber(row.elevation);
+    const elevationM = plausibleElevationM(finiteNumber(row.elevation));
 
     stations.push({
       uid: formatStationUid('zephyr', id),

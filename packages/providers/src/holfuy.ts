@@ -20,6 +20,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -365,7 +366,7 @@ export function parseHolfuyStationsList(text: string): CatalogueStation[] {
       name,
       latitude,
       longitude,
-      elevationM: elevationM !== null ? Math.round(elevationM) : null,
+      elevationM: elevationM !== null ? plausibleElevationM(Math.round(elevationM)) : null,
       country,
       region: null,
       timeZone: null,
@@ -428,15 +429,15 @@ export function parseHolfuyWeatherPageHtml(
 
   const altScriptMatch = html.match(/stattr\.altitude\s*=\s*([-0-9.]+)/i);
   const altHtmlMatch = html.match(/<b>\s*([-0-9.]+)\s*(m|ft)\s*<\/b>\s*\(AMSL\)/i);
-  let elevationM = baseStation?.elevationM ?? null;
+  let elevationM = plausibleElevationM(baseStation?.elevationM ?? null);
   if (altScriptMatch) {
     const val = finiteNumber(altScriptMatch[1]);
-    if (val !== null) elevationM = Math.round(val);
+    if (val !== null) elevationM = plausibleElevationM(Math.round(val));
   } else if (altHtmlMatch) {
     const val = finiteNumber(altHtmlMatch[1]);
     const unit = altHtmlMatch[2]?.toLowerCase();
     if (val !== null) {
-      elevationM = Math.round(unit === 'ft' ? val * FEET_TO_METERS : val);
+      elevationM = plausibleElevationM(Math.round(unit === 'ft' ? val * FEET_TO_METERS : val));
     }
   }
 

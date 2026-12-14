@@ -17,6 +17,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -80,7 +81,7 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
     typeof meta.name === 'string' && meta.name.trim().length > 0
       ? meta.name.trim()
       : `OpenWindMap ${nativeId}`;
-  const elevationM = finiteNumber(location.altitude);
+  const elevationM = plausibleElevationM(finiteNumber(location.altitude));
   const pressureHpa = finiteNumber(measurements.pressure);
   const hasPressure = pressureHpa !== null && pressureHpa >= 300 && pressureHpa <= 1100;
 

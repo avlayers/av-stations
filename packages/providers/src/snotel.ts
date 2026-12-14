@@ -28,6 +28,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -90,7 +91,10 @@ export function parseSnotelStationsList(text: string): CatalogueStation[] {
           ? row.state.trim()
           : null;
     const elevFt = finiteNumber(row.elevation);
-    const elevationM = elevFt !== null ? Math.round(elevFt * FEET_TO_METERS) : null;
+    const elevationM =
+      elevFt !== null && elevFt > -999 && Math.abs(elevFt) < 1e6
+        ? plausibleElevationM(Math.round(elevFt * FEET_TO_METERS))
+        : null;
     const name =
       typeof row.name === 'string' && row.name.trim() ? row.name.trim() : `SNOTEL ${triplet}`;
 
