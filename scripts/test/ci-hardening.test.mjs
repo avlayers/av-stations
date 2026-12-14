@@ -135,6 +135,36 @@ test('GitHub Actions workflows harden checkout credentials, deploy ordering/path
   const probeYml = readWorkflow('probe-worker.yml');
   assert.match(probeYml, /schedule:/);
   assert.match(probeYml, /scripts\/probe-deployed-worker\.mjs/);
+
+  // No job-level `env:` secrets in catalogue.yml, windy-plugin.yml, or probe-worker.yml.
+  for (const file of ['catalogue.yml', 'windy-plugin.yml', 'probe-worker.yml']) {
+    const content = readWorkflow(file);
+    assert.doesNotMatch(
+      content,
+      /^ {4}env:\n(?: {6}.*\n)*? {6}[^:\n]+:\s*\$\{\{\s*secrets\./m,
+      `${file} must scope secrets to step-level env: instead of job-level env:`,
+    );
+  }
+
+  // wrangler.json: multi-origin CORS allowlist, API_RATE_LIMITER binding, workers_dev kept true until cutover.
+  const wranglerConfig = JSON.parse(readFileSync(resolve(root, 'wrangler.json'), 'utf8'));
+  assert.equal(wranglerConfig.workers_dev, true);
+  assert.ok(
+    Array.isArray(wranglerConfig.ratelimits) &&
+      wranglerConfig.ratelimits.some(r => r.name === 'API_RATE_LIMITER' && r.simple?.period === 60),
+    'wrangler.json must configure API_RATE_LIMITER binding',
+  );
+  const corsOrigins = wranglerConfig.vars.CORS_ORIGIN.split(',').map(s => s.trim());
+  for (const expected of [
+    'https://www.windmark.app',
+    'https://windy-av-preview.pages.dev',
+    'https://www.windy.com',
+    'https://app.windy.com',
+    'http://localhost:*',
+    'http://127.0.0.1:*',
+  ]) {
+    assert.ok(corsOrigins.includes(expected), `wrangler.json CORS_ORIGIN missing ${expected}`);
+  }
 });
 
 test('probeCatalogueOnce catches unreachable, non-200, blocked Windy CORS, double-compressed gzip, and invalid JSON', async () => {

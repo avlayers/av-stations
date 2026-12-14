@@ -1018,3 +1018,72 @@ test('streaming GeoJSON keeps peak heap delta <15 MiB on a 47,000-station snapsh
     `expected retained heap delta < 5 MiB after 4 concurrent 47k GeoJSON streams, got ${retainedDeltaMiB.toFixed(2)} MiB`,
   );
 });
+
+test('multi-origin CORS allowlist echoes allowed origins, supports localhost wildcards, and rejects disallowed origins across routes', async () => {
+  const allowlist = [
+    'https://www.windmark.app',
+    'https://windy-av-preview.pages.dev',
+    'https://www.windy.com',
+    'https://app.windy.com',
+    'http://localhost:*',
+    'http://127.0.0.1:*',
+  ].join(',');
+  const handler = createStationsApiHandler({
+    catalogue: catalogue([
+      station('1652', { uid: 'holfuy:1652', vendor: 'holfuy', nativeId: '1652', country: 'US' }),
+    ]),
+    basePath: '/api/stations',
+    corsOrigin: allowlist,
+    environment: {
+      fetch: async () => new Response('offline', { status: 502 }),
+      cache: memoryCache(),
+      logger: () => {},
+    },
+  });
+
+  for (const origin of [
+    'https://www.windmark.app',
+    'https://windy-av-preview.pages.dev',
+    'https://www.windy.com',
+    'https://app.windy.com',
+    'http://localhost:5173',
+    'http://localhost',
+    'http://127.0.0.1:8787',
+  ]) {
+    const preflight = await handler(new Request('https://stations.test/api/stations/feed', {
+      method: 'OPTIONS',
+      headers: { Origin: origin },
+    }));
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), origin);
+    assert.equal(preflight.headers.get('Vary'), 'Origin');
+
+    const feed = await handler(new Request('https://stations.test/api/stations/feed?ids=holfuy:1652&format=geojson', {
+      headers: { Origin: origin },
+    }));
+    assert.equal(feed.status, 200);
+    assert.equal(feed.headers.get('Access-Control-Allow-Origin'), origin);
+    assert.equal(feed.headers.get('Vary'), 'Origin');
+  }
+
+  for (const denied of [
+    'https://evil.example',
+    'https://www.windy.com.evil.example',
+    'http://localhost.evil.example:3000',
+    'https://localhost:3000',
+    'http://127.0.0.1.evil.example:8787',
+  ]) {
+    const res = await handler(new Request('https://stations.test/api/stations/catalogue', {
+      headers: { Origin: denied },
+    }));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), null, `must reject ${denied}`);
+    assert.equal(res.headers.get('Vary'), 'Origin');
+    assert.equal(res.headers.get('Access-Control-Expose-Headers'), 'Age, ETag');
+  }
+
+  const noOrigin = await handler(request('catalogue'));
+  assert.equal(noOrigin.status, 200);
+  assert.equal(noOrigin.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(noOrigin.headers.get('Vary'), 'Origin');
+});

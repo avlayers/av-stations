@@ -1,6 +1,9 @@
 import { LIVE_CATALOGUE_PROFILE, type StationCatalogueDocument } from '@stations/contracts';
 import {
+  applyCorsHeaders,
   createStationsApiHandler,
+  parseCorsPolicy,
+  type CorsPolicy,
   type ProviderCredentials,
   type ServerEnvironment,
   type StationCachePolicy,
@@ -8,8 +11,14 @@ import {
 } from '@stations/providers';
 import type { PublicCatalogueKind, PublicCatalogueObject } from './catalogue.ts';
 import { cachedResponse, cacheResponse, conditionalResponse, type EdgeResponseCache } from './cache.ts';
+import { withDeadline } from './deadline.ts';
 
 export const API_BASE_PATH = '/api/stations';
+
+/** Matches Cloudflare Workers' `RateLimit` binding; tests inject fakes. */
+export interface WorkerRateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
 
 /** Runtime services the router needs; `index.ts` binds them to Cloudflare, tests inject fakes. */
 export interface WorkerRouterDeps {
@@ -25,6 +34,7 @@ export interface WorkerRouterDeps {
   readonly maxFeedStations?: number;
   readonly cachePolicy?: StationCachePolicy;
   readonly responseCache?: EdgeResponseCache;
+  readonly rateLimiter?: WorkerRateLimiter;
   /** Deployment/catalogue identity, independent from credentials (which are hashed separately). */
   readonly cacheNamespace?: string;
   readonly responseCacheSeconds?: number;
@@ -41,7 +51,43 @@ const CONTENT_TYPES: Record<PublicCatalogueKind, string> = {
 
 const CATALOGUE_CACHE_CONTROL = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=86400';
 const RESPONSE_CACHE_VERSION = 'v2';
+const MAX_HISTORY_CACHE_SECONDS = 86_400;
 const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'cursor', 'country', 'vendor', 'category', 'place', 'landform', 'launch']);
+const ROUTE_QUERY_PARAMS: Readonly<Record<string, ReadonlySet<string>>> = {
+  [`${API_BASE_PATH}/catalogue`]: new Set([...SELECTION_PARAMS, 'format', 'profile']),
+  [`${API_BASE_PATH}/feed`]: new Set(['ids', 'station', 'bbox', 'near', 'limit', 'country', 'vendor', 'category', 'place', 'landform', 'launch', 'format', 'history', 'hours']),
+  [`${API_BASE_PATH}/current`]: new Set(['station', 'ids', 'bbox', 'near', 'limit', 'country', 'vendor', 'category', 'place', 'landform', 'launch']),
+  [`${API_BASE_PATH}/history`]: new Set(['station', 'from', 'to', 'period']),
+  [`${API_BASE_PATH}/live`]: new Set(['station']),
+  [`${API_BASE_PATH}/climatology`]: new Set(['station']),
+};
+
+function normalizePathname(pathname: string): string {
+  return pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+}
+
+/**
+ * Returns a canonical URL with trailing slash normalized, unknown query
+ * parameters stripped for known `/api/stations/*` routes, and parameters sorted.
+ */
+export function sanitizeApiUrl(url: URL): URL {
+  const pathname = normalizePathname(url.pathname);
+  const allowed = ROUTE_QUERY_PARAMS[pathname];
+  const canonical = new URL(url.origin + pathname);
+  if (!allowed) {
+    canonical.search = url.search;
+    return canonical;
+  }
+  const kept: Array<[string, string]> = [];
+  for (const [key, value] of url.searchParams.entries()) {
+    if (allowed.has(key)) kept.push([key, value]);
+  }
+  kept.sort(([aKey, aVal], [bKey, bVal]) => aKey.localeCompare(bKey) || aVal.localeCompare(bVal));
+  for (const [key, value] of kept) {
+    canonical.searchParams.append(key, value);
+  }
+  return canonical;
+}
 
 /**
  * Identifies `/api/stations/catalogue` requests with no filter parameters.
@@ -50,8 +96,7 @@ const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'cu
  * wind-only object (JSON or GeoJSON). Unknown parameters are ignored, matching the handler.
  */
 export function unfilteredCatalogueKind(url: URL): PublicCatalogueKind | null {
-  const pathname =
-    url.pathname.length > 1 && url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname;
+  const pathname = normalizePathname(url.pathname);
   if (pathname !== `${API_BASE_PATH}/catalogue`) return null;
   for (const key of url.searchParams.keys()) {
     if (SELECTION_PARAMS.has(key)) return null;
@@ -67,7 +112,7 @@ export function unfilteredCatalogueKind(url: URL): PublicCatalogueKind | null {
 /**
  * Routes a request: static assets outside `/api/stations`, published public
  * objects for the unfiltered catalogue, and the stations API handler for
- * everything else (feeds, current readings, filtered catalogue queries).
+ * everything else (feeds, current readings, history, live SSE, filtered catalogue).
  */
 export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, context?: StationRequestContext) => Promise<Response> {
   const responseSeconds = cacheSeconds(deps.responseCacheSeconds ?? 5);
@@ -76,6 +121,7 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
   if (deps.cacheFillTimeoutMs !== undefined && (!Number.isFinite(deps.cacheFillTimeoutMs) || deps.cacheFillTimeoutMs <= 0)) {
     throw new RangeError('Cache fill timeout must be positive');
   }
+  const corsPolicy = parseCorsPolicy(deps.corsOrigin);
   const now = () => deps.environment?.now?.().getTime() ?? Date.now();
   const scope = identity(JSON.stringify([
     deps.cacheNamespace, deps.credentials, deps.cachePolicy, deps.corsOrigin, deps.maxFeedStations,
@@ -102,42 +148,75 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
     if (url.pathname !== API_BASE_PATH && !url.pathname.startsWith(`${API_BASE_PATH}/`)) {
       return deps.assetsFetch(request);
     }
+    const requestOrigin = request.headers.get('Origin');
     const isHead = request.method === 'HEAD';
+    if (deps.rateLimiter && request.method !== 'OPTIONS') {
+      const allowed = await checkRateLimit(deps.rateLimiter, clientRateLimitKey(request), cacheTimeoutMs);
+      if (!allowed) {
+        return rateLimitedResponse(corsPolicy, requestOrigin, isHead);
+      }
+    }
+
+    const sanitizedUrl = sanitizeApiUrl(url);
+    const pathname = sanitizedUrl.pathname;
+
     if (request.method === 'GET' || isHead) {
-      const kind = unfilteredCatalogueKind(url);
+      const kind = unfilteredCatalogueKind(sanitizedUrl);
       if (kind) {
-        const key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/catalogue/${kind}`, url));
+        const key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/catalogue/${kind}`, sanitizedUrl));
         const hit = catalogueSeconds > 0 ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs) : null;
-        if (hit) return negotiateEncoding(conditionalResponse(hit, request), request);
-        const response = await publicCatalogueResponse(deps, kind, request.headers.get('If-None-Match'), isHead);
+        if (hit) {
+          return withCors(negotiateEncoding(conditionalResponse(hit, request), request), corsPolicy, requestOrigin);
+        }
+        const response = await publicCatalogueResponse(deps, corsPolicy, requestOrigin, kind, request.headers.get('If-None-Match'), isHead);
         if (response !== null) {
           if (!isHead) await store(key, response, catalogueSeconds, context);
           return negotiateEncoding(response, request);
         }
       }
     }
-    const eligible = responseSeconds > 0 && (request.method === 'GET' || isHead)
-      && !request.headers.has('Authorization') && !request.headers.has('Cookie')
-      && !request.headers.has('Range') && url.searchParams.get('format') !== 'geojson'
-      && ((url.pathname === `${API_BASE_PATH}/current` && url.searchParams.has('station'))
-        || (url.pathname === `${API_BASE_PATH}/feed` && url.searchParams.has('ids') && url.searchParams.get('history') === '0'));
+
+    const cacheableMethodAndHeaders = (request.method === 'GET' || isHead)
+      && !request.headers.has('Authorization')
+      && !request.headers.has('Cookie')
+      && !request.headers.has('Range');
+    const isLiveCacheEligible = responseSeconds > 0 && cacheableMethodAndHeaders
+      && ((pathname === `${API_BASE_PATH}/current` && sanitizedUrl.searchParams.has('station'))
+        || pathname === `${API_BASE_PATH}/feed`);
+    const isHistoryCacheEligible = cacheableMethodAndHeaders
+      && pathname === `${API_BASE_PATH}/history`
+      && sanitizedUrl.searchParams.has('station')
+      && sanitizedUrl.searchParams.has('from')
+      && sanitizedUrl.searchParams.has('to')
+      && sanitizedUrl.searchParams.has('period');
+
     let key: Request | null = null;
-    if (eligible && deps.responseCache) {
-      const canonical = new URL(url);
-      canonical.searchParams.sort();
-      key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/live/${await identity(canonical.pathname + canonical.search)}`, url));
+    if ((isLiveCacheEligible || isHistoryCacheEligible) && deps.responseCache) {
+      const bucket = isHistoryCacheEligible ? 'history' : 'live';
+      key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/${bucket}/${await identity(sanitizedUrl.pathname + sanitizedUrl.search)}`, sanitizedUrl));
       const hit = await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs);
-      if (hit && (!catalogueRevision || hit.headers.get('X-Station-Catalogue-Revision') === catalogueRevision)) {
+      if (hit && (isHistoryCacheEligible || !catalogueRevision || hit.headers.get('X-Station-Catalogue-Revision') === catalogueRevision)) {
         hit.headers.set('X-Response-Cache', 'hit');
-        if (context.waitUntil) context.waitUntil(loadHydrated(context).catch(() => {}));
-        return conditionalResponse(hit, request);
+        if (!isHistoryCacheEligible && context.waitUntil) {
+          context.waitUntil(loadHydrated(context).catch(() => {}));
+        }
+        return withCors(conditionalResponse(hit, request), corsPolicy, requestOrigin);
       }
       if (hit) void hit.body?.cancel();
     }
-    const response = await apiHandler(request, context);
+
+    const sanitizedRequest = sanitizedUrl.href === request.url
+      ? request
+      : new Request(sanitizedUrl, { method: request.method, headers: request.headers, signal: request.signal });
+    const response = await apiHandler(sanitizedRequest, context);
     if (key && !isHead) {
-      const ttl = Number(response.headers.get('X-Station-Cache-Ttl'));
-      if (Number.isFinite(ttl)) await store(key, response, Math.min(responseSeconds, ttl), context);
+      if (isHistoryCacheEligible) {
+        const ttl = publicMaxAgeSeconds(response.headers.get('Cache-Control'));
+        if (ttl > 0) await store(key, response, ttl, context);
+      } else {
+        const ttl = Number(response.headers.get('X-Station-Cache-Ttl'));
+        if (Number.isFinite(ttl)) await store(key, response, Math.min(responseSeconds, ttl), context);
+      }
     }
     return response;
   };
@@ -148,6 +227,80 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
     if (context.waitUntil) context.waitUntil(task);
     else await task;
   }
+}
+
+function clientRateLimitKey(request: Request): string {
+  const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
+  if (cfIp) return `ip:${cfIp}`;
+  const forwarded = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+  if (forwarded) return `ip:${forwarded}`;
+  return 'ip:anonymous';
+}
+
+async function checkRateLimit(
+  limiter: WorkerRateLimiter,
+  key: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  try {
+    const outcome = await withDeadline(limiter.limit({ key }), timeoutMs, 'Rate limiter timed out');
+    return outcome.success;
+  } catch {
+    return true;
+  }
+}
+
+function rateLimitedResponse(
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  isHead: boolean,
+): Response {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Retry-After': '60',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  return new Response(isHead ? null : JSON.stringify({ error: 'rate limit exceeded' }), {
+    status: 429,
+    headers,
+  });
+}
+
+function publicMaxAgeSeconds(cacheControl: string | null): number {
+  if (!cacheControl) return 0;
+  const directives = cacheControl
+    .split(',')
+    .map(part => part.trim().toLowerCase())
+    .filter(part => part.length > 0);
+  if (
+    directives.includes('no-store') ||
+    directives.includes('no-cache') ||
+    directives.includes('private') ||
+    !directives.includes('public')
+  ) {
+    return 0;
+  }
+  for (const directive of directives) {
+    const match = /^max-age=(\d+)$/.exec(directive);
+    if (match) {
+      const seconds = Number(match[1]);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        return Math.min(seconds, MAX_HISTORY_CACHE_SECONDS);
+      }
+    }
+  }
+  return 0;
+}
+
+function withCors(response: Response, corsPolicy: CorsPolicy, requestOrigin: string | null): Response {
+  const headers = new Headers(response.headers);
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  const init: ResponseInit = headers.has('Content-Encoding')
+    ? { status: response.status, statusText: response.statusText, headers, encodeBody: 'manual' }
+    : { status: response.status, statusText: response.statusText, headers };
+  return new Response(response.body, init);
 }
 
 function cacheSeconds(value: number): number {
@@ -197,6 +350,8 @@ function negotiateEncoding(response: Response, request: Request): Response {
 
 async function publicCatalogueResponse(
   deps: WorkerRouterDeps,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
   kind: PublicCatalogueKind,
   ifNoneMatch: string | null,
   isHead: boolean,
@@ -206,28 +361,29 @@ async function publicCatalogueResponse(
     // Rollout-safe fallback: older R2 manifests may not include `liveGeojson`,
     // so fall through to the streaming API handler instead of returning 503.
     if (kind === 'liveGeojson') return null;
+    const headers = new Headers({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    applyCorsHeaders(headers, corsPolicy, requestOrigin);
     return new Response(isHead ? null : JSON.stringify({ error: 'catalogue not published' }), {
       status: 503,
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': deps.corsOrigin,
-        'X-Content-Type-Options': 'nosniff',
-      },
+      headers,
     });
   }
-  const headers: Record<string, string> = {
+  const headers = new Headers({
     ETag: object.etag,
     'Cache-Control': CATALOGUE_CACHE_CONTROL,
-    'Access-Control-Allow-Origin': deps.corsOrigin,
     'Access-Control-Expose-Headers': 'Age, ETag',
     Vary: 'Accept-Encoding',
-  };
-  if (object.contentEncoding) headers['Content-Encoding'] = object.contentEncoding;
+  });
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
+  if (object.contentEncoding) headers.set('Content-Encoding', object.contentEncoding);
   if (object.body === null) return new Response(null, { status: 304, headers });
-  headers['Content-Type'] = CONTENT_TYPES[kind];
-  headers['Content-Length'] = String(object.size);
-  headers['X-Content-Type-Options'] = 'nosniff';
+  headers.set('Content-Type', CONTENT_TYPES[kind]);
+  headers.set('Content-Length', String(object.size));
+  headers.set('X-Content-Type-Options', 'nosniff');
   const init: ResponseInit = object.contentEncoding
     ? { status: 200, headers, encodeBody: 'manual' }
     : { status: 200, headers };

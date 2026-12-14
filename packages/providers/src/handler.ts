@@ -44,6 +44,7 @@ import {
 import { awcStationCacheKey } from './awc.ts';
 import { customStationConfig, stationMetaFromCatalogue } from './azohra-vendors.ts';
 import { prewarmBatchFeedCache, type BatchPreloadResult } from './batch.ts';
+import { applyCorsHeaders, parseCorsPolicy, type CorsPolicy } from './cors.ts';
 import {
   loadSynopticStation,
   resolveSynopticWithinMinutes,
@@ -336,19 +337,23 @@ function catalogueDocumentToJsonStream(
 function streamResponse(
   createStream: () => ReadableStream<Uint8Array>,
   status: number,
-  corsOrigin: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
   isHead: boolean,
   extraHeaders?: HeadersInit,
 ): Response {
-  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
+  const headers = buildResponseHeaders(corsPolicy, requestOrigin, extraHeaders);
   return new Response(isHead ? null : createStream(), { status, headers });
 }
 
-function buildResponseHeaders(corsOrigin: string, extraHeaders?: HeadersInit): Headers {
+function buildResponseHeaders(
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
+  extraHeaders?: HeadersInit,
+): Headers {
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'public, max-age=60',
-    'Access-Control-Allow-Origin': corsOrigin,
     'X-Content-Type-Options': 'nosniff',
   });
   if (extraHeaders) {
@@ -356,39 +361,43 @@ function buildResponseHeaders(corsOrigin: string, extraHeaders?: HeadersInit): H
       headers.set(key, value);
     }
   }
+  applyCorsHeaders(headers, corsPolicy, requestOrigin);
   return headers;
 }
 
 function rawBytesResponse(
   bytes: Uint8Array,
   status: number,
-  corsOrigin: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
   isHead: boolean,
   extraHeaders?: HeadersInit,
 ): Response {
-  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
+  const headers = buildResponseHeaders(corsPolicy, requestOrigin, extraHeaders);
   return new Response(isHead ? null : (bytes as unknown as BodyInit), { status, headers });
 }
 
 function rawJsonResponse(
   jsonText: string,
   status: number,
-  corsOrigin: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
   isHead: boolean,
   extraHeaders?: HeadersInit,
 ): Response {
-  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
+  const headers = buildResponseHeaders(corsPolicy, requestOrigin, extraHeaders);
   return new Response(isHead ? null : jsonText, { status, headers });
 }
 
 function jsonResponse(
   body: unknown,
   status: number,
-  corsOrigin: string,
+  corsPolicy: CorsPolicy,
+  requestOrigin: string | null,
   isHead: boolean,
   extraHeaders?: HeadersInit,
 ): Response {
-  return rawJsonResponse(JSON.stringify(body), status, corsOrigin, isHead, extraHeaders);
+  return rawJsonResponse(JSON.stringify(body), status, corsPolicy, requestOrigin, isHead, extraHeaders);
 }
 
 interface CachedCatalogueIndex {
@@ -410,7 +419,7 @@ interface CachedCatalogueIndex {
 export function createStationsApiHandler(
   options: StationsApiHandlerOptions,
 ): (request: Request, context?: StationRequestContext) => Promise<Response> {
-  const corsOrigin = options.corsOrigin ?? '*';
+  const corsPolicy = parseCorsPolicy(options.corsOrigin);
   const maxFeedStations = options.maxFeedStations ?? DEFAULT_MAX_FEED_STATIONS;
   if (!Number.isSafeInteger(maxFeedStations) || maxFeedStations <= 0) {
     throw new Error('maxFeedStations must be a positive safe integer');
@@ -450,7 +459,7 @@ export function createStationsApiHandler(
     environment: options.environment,
     basePath: normalizedBase ?? undefined,
     maxHistoryHours: options.maxHistoryHours,
-    cors: corsOrigin,
+    cors: false,
     cacheControl: (route, maxAgeSeconds) => (
       route === 'feed' || route === 'current'
         ? 'no-store'
@@ -520,21 +529,20 @@ export function createStationsApiHandler(
   }
 
   return async (request: Request, context: StationRequestContext = {}): Promise<Response> => {
+    const requestOrigin = request.headers.get('Origin');
     if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        status: 204,
-        headers: {
-          'Access-Control-Allow-Origin': corsOrigin,
-          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-          'Access-Control-Allow-Headers': 'If-None-Match, Content-Type',
-          'Access-Control-Max-Age': '86400',
-          'X-Content-Type-Options': 'nosniff',
-        },
+      const headers = new Headers({
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'If-None-Match, Content-Type',
+        'Access-Control-Max-Age': '86400',
+        'X-Content-Type-Options': 'nosniff',
       });
+      applyCorsHeaders(headers, corsPolicy, requestOrigin);
+      return new Response(null, { status: 204, headers });
     }
     const isHead = request.method === 'HEAD';
     if (request.method !== 'GET' && !isHead) {
-      return jsonResponse({ error: 'method not allowed' }, 405, corsOrigin, isHead, {
+      return jsonResponse({ error: 'method not allowed' }, 405, corsPolicy, requestOrigin, isHead, {
         Allow: 'GET, HEAD, OPTIONS',
       });
     }
@@ -557,7 +565,7 @@ export function createStationsApiHandler(
       normalizedBase !== null ? pathname === `${normalizedBase}/${route}` : pathname.endsWith(`/${route}`),
     );
     if (!isCatalogueRoute && !isFeedRoute && !isStationRoute) {
-      return jsonResponse({ error: 'not found' }, 404, corsOrigin, isHead);
+      return jsonResponse({ error: 'not found' }, 404, corsPolicy, requestOrigin, isHead);
     }
 
     let catalogueDoc: StationCatalogueDocument;
@@ -568,7 +576,8 @@ export function createStationsApiHandler(
       return jsonResponse(
         { error: 'catalogue unavailable' },
         503,
-        corsOrigin,
+        corsPolicy,
+        requestOrigin,
         isHead,
         { 'Cache-Control': 'no-store' },
       );
@@ -581,7 +590,8 @@ export function createStationsApiHandler(
       return jsonResponse(
         { error: 'invalid profile: expected live' },
         400,
-        corsOrigin,
+        corsPolicy,
+        requestOrigin,
         isHead,
       );
     }
@@ -622,7 +632,7 @@ export function createStationsApiHandler(
         if (!indexed.liveCatalogueBytes) {
           indexed.liveCatalogueBytes = utf8Encoder.encode(JSON.stringify(liveDocument));
         }
-        return rawBytesResponse(indexed.liveCatalogueBytes, 200, corsOrigin, isHead, {
+        return rawBytesResponse(indexed.liveCatalogueBytes, 200, corsPolicy, requestOrigin, isHead, {
           'Cache-Control': 'public, max-age=300',
         });
       }
@@ -634,7 +644,8 @@ export function createStationsApiHandler(
             { mapStation: toLiveCatalogueStation },
           ),
         200,
-        corsOrigin,
+        corsPolicy,
+        requestOrigin,
         isHead,
         { 'Cache-Control': 'public, max-age=300' },
       );
@@ -645,15 +656,14 @@ export function createStationsApiHandler(
       const routeEtag = format === 'geojson' ? `${indexed.etag}-geojson` : indexed.etag;
       const ifNoneMatch = request.headers.get('If-None-Match');
       if (ifNoneMatch && ifNoneMatch === routeEtag) {
-        return new Response(null, {
-          status: 304,
-          headers: {
-            ETag: routeEtag,
-            'Cache-Control': 'public, max-age=300',
-            'Access-Control-Allow-Origin': corsOrigin,
-            'X-Content-Type-Options': 'nosniff',
-          },
+        const notModifiedHeaders = new Headers({
+          ETag: routeEtag,
+          'Cache-Control': 'public, max-age=300',
+          'Access-Control-Expose-Headers': 'Age, ETag',
+          'X-Content-Type-Options': 'nosniff',
         });
+        applyCorsHeaders(notModifiedHeaders, corsPolicy, requestOrigin);
+        return new Response(null, { status: 304, headers: notModifiedHeaders });
       }
       if (format === 'geojson') {
         if (allowMemoize) {
@@ -672,11 +682,13 @@ export function createStationsApiHandler(
           return rawBytesResponse(
             indexed.fullCatalogueGeoJsonBytes,
             200,
-            corsOrigin,
+            corsPolicy,
+            requestOrigin,
             isHead,
             {
               'Content-Type': 'application/geo+json; charset=utf-8',
               'Cache-Control': 'public, max-age=300',
+              'Access-Control-Expose-Headers': 'Age, ETag',
               ETag: routeEtag,
             },
           );
@@ -684,11 +696,13 @@ export function createStationsApiHandler(
         return streamResponse(
           () => catalogueToGeoJsonStream(catalogueDoc.stations, catalogueDoc.generatedAt),
           200,
-          corsOrigin,
+          corsPolicy,
+          requestOrigin,
           isHead,
           {
             'Content-Type': 'application/geo+json; charset=utf-8',
             'Cache-Control': 'public, max-age=300',
+            'Access-Control-Expose-Headers': 'Age, ETag',
             ETag: routeEtag,
           },
         );
@@ -712,9 +726,14 @@ export function createStationsApiHandler(
         return rawBytesResponse(
           indexed.fullCatalogueJsonBytes,
           200,
-          corsOrigin,
+          corsPolicy,
+          requestOrigin,
           isHead,
-          { 'Cache-Control': 'public, max-age=300', ETag: routeEtag },
+          {
+            'Cache-Control': 'public, max-age=300',
+            'Access-Control-Expose-Headers': 'Age, ETag',
+            ETag: routeEtag,
+          },
         );
       }
       return streamResponse(
@@ -723,9 +742,14 @@ export function createStationsApiHandler(
             mapStation: toPublicCatalogueStation,
           }),
         200,
-        corsOrigin,
+        corsPolicy,
+        requestOrigin,
         isHead,
-        { 'Cache-Control': 'public, max-age=300', ETag: routeEtag },
+        {
+          'Cache-Control': 'public, max-age=300',
+          'Access-Control-Expose-Headers': 'Age, ETag',
+          ETag: routeEtag,
+        },
       );
     }
 
@@ -884,7 +908,7 @@ export function createStationsApiHandler(
       if (cursorParam !== null) {
         decodedCursor = decodeCatalogueCursor(cursorParam);
         if (!decodedCursor) {
-          return jsonResponse({ error: 'invalid cursor' }, 400, corsOrigin, isHead);
+          return jsonResponse({ error: 'invalid cursor' }, 400, corsPolicy, requestOrigin, isHead);
         }
         if (decodedCursor.revision !== catalogueDoc.generatedAt) {
           return jsonResponse(
@@ -897,7 +921,8 @@ export function createStationsApiHandler(
                 'Restart pagination without the cursor parameter to traverse the current catalogue revision.',
             },
             409,
-            corsOrigin,
+            corsPolicy,
+            requestOrigin,
             isHead,
             {
               'Cache-Control': 'no-store',
@@ -909,7 +934,7 @@ export function createStationsApiHandler(
       }
       const selected = selectStations(undefined, { applyLimit: false });
       if ('error' in selected) {
-        return jsonResponse({ error: selected.error }, 400, corsOrigin, isHead);
+        return jsonResponse({ error: selected.error }, 400, corsPolicy, requestOrigin, isHead);
       }
       const offset = decodedCursor?.offset ?? 0;
       const total = selected.stations.length;
@@ -961,7 +986,8 @@ export function createStationsApiHandler(
               pagination,
             }),
           200,
-          corsOrigin,
+          corsPolicy,
+          requestOrigin,
           isHead,
           extraHeaders,
         );
@@ -976,7 +1002,8 @@ export function createStationsApiHandler(
             pagination,
           }),
         200,
-        corsOrigin,
+        corsPolicy,
+        requestOrigin,
         isHead,
         extraHeaders,
       );
@@ -984,7 +1011,7 @@ export function createStationsApiHandler(
 
     const selected = selectStations(isFeedRoute ? undefined : 1);
     if ('error' in selected) {
-      return jsonResponse({ error: selected.error }, 400, corsOrigin, isHead);
+      return jsonResponse({ error: selected.error }, 400, corsPolicy, requestOrigin, isHead);
     }
     const capped = isFeedRoute
       ? selected.stations.slice(0, maxFeedStations)
@@ -998,7 +1025,7 @@ export function createStationsApiHandler(
       : capped.length;
     const includeHistory = isFeedRoute ? parseFeedHistory(url.searchParams.get('history')) : true;
     if (includeHistory === 'invalid') {
-      return jsonResponse({ error: 'invalid history: expected 0 or 1' }, 400, corsOrigin, isHead);
+      return jsonResponse({ error: 'invalid history: expected 0 or 1' }, 400, corsPolicy, requestOrigin, isHead);
     }
     if (includeHistory === false) url.searchParams.delete('history');
     const geojsonFeed = isFeedRoute && url.searchParams.get('format') === 'geojson';
@@ -1161,6 +1188,7 @@ export function createStationsApiHandler(
       () => delegate(new Request(url, { method: request.method, headers, signal: request.signal })),
     );
     response.headers.set('X-Content-Type-Options', 'nosniff');
+    applyCorsHeaders(response.headers, corsPolicy, requestOrigin);
     if (tracked) {
       const complete = results.length === capped.length && results.length > 0;
       const state = !complete ? 'miss'
@@ -1194,10 +1222,10 @@ export function createStationsApiHandler(
       return new Response(null, { status: response.status, headers: responseHeaders });
     }
     const feed = parseStationFeedJson(await response.text());
-    if (!feed) return jsonResponse({ error: 'invalid upstream feed' }, 502, corsOrigin, false);
+    if (!feed) return jsonResponse({ error: 'invalid upstream feed' }, 502, corsPolicy, requestOrigin, false);
     const responseHeaders = new Headers(response.headers);
     responseHeaders.delete('ETag');
     responseHeaders.delete('Content-Length');
-    return jsonResponse(feedToGeoJson(feed, byUid), 200, corsOrigin, false, responseHeaders);
+    return jsonResponse(feedToGeoJson(feed, byUid), 200, corsPolicy, requestOrigin, false, responseHeaders);
   };
 }

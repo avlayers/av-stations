@@ -23,8 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 15
-    env:
-      STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,6 +31,8 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Run synthetic Worker canary probe
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
         run: |
           if [ -z "$STATIONS_API_BASE_URL" ]; then
             echo "Secret STATIONS_API_BASE_URL is not configured" >&2

@@ -19,8 +19,18 @@
       "bucket_name": "stations-catalogue-private"
     }
   ],
+  "ratelimits": [
+    {
+      "name": "API_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "vars": {
-    "CORS_ORIGIN": "*",
+    "CORS_ORIGIN": "https://www.windmark.app,https://windy-av-preview.pages.dev,https://www.windy.com,https://app.windy.com,http://localhost:*,http://127.0.0.1:*",
     "CATALOGUE_PREFIX": "catalogue/stations",
     "RESPONSE_CACHE_SECONDS": "5",
     "CATALOGUE_CACHE_SECONDS": "300",

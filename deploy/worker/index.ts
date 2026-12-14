@@ -69,6 +69,7 @@ function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
     corsOrigin: env.CORS_ORIGIN,
     environment: { fetch: providerFetch, cache: observationCache },
     responseCache: typeof caches === 'undefined' ? undefined : caches.default,
+    rateLimiter: env.API_RATE_LIMITER,
     cacheNamespace: `${env.VERSION.id}/${env.CATALOGUE_PREFIX}`,
     ...config,
   });

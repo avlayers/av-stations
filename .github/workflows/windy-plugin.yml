@@ -20,8 +20,6 @@ jobs:
     name: Build private plugin
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,10 +30,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Verify repository and build plugin
-        run: |
-          pnpm verify
-          pnpm build:windy
+      - name: Verify repository
+        run: pnpm verify
+      - name: Build plugin
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
+        run: pnpm build:windy
       - name: Package plugin archive (exclude sourcemaps and workspace:* fields)
         working-directory: plugins/windy/dist
         env:
@@ -91,9 +91,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 10
-    env:
-      STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
-      WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -107,6 +104,8 @@ jobs:
           name: windy-plugin-archive-${{ github.run_id }}
           path: plugins/windy
       - name: Verify live catalogue endpoint and Windy CORS before publish
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
         run: |
           if [ -z "$STATIONS_API_BASE_URL" ]; then
             echo "Secret STATIONS_API_BASE_URL is not configured" >&2
@@ -118,6 +117,8 @@ jobs:
             --catalogue-only
       - name: Upload plugin archive to Windy
         working-directory: plugins/windy
+        env:
+          WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
         run: |
           if [ -z "$WINDY_API_KEY" ]; then
             echo "Secret WINDY_API_KEY is not configured" >&2
