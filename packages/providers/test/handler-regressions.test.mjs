@@ -530,6 +530,276 @@ test('catalogue country filter accepts any valid ISO-2 country code (e.g. CH, US
   assert.equal((await handler(request('catalogue?country=12'))).status, 400);
 });
 
+test('primary Synoptic 403 fails over to direct CWOP, NDBC, RAWS, and IEM alternates with accurate sourceLabel and separate caches', async () => {
+  const now = new Date('2026-10-26T12:00:00Z');
+  const observedIso = '2026-10-26T11:55:00Z';
+  const observedMs = Date.parse(observedIso);
+  const caps = { gustLull: true, temperature: true, conditions: false, history: false, live: false };
+
+  const stations = [
+    station('E5449', {
+      uid: 'synoptic:E5449',
+      vendor: 'synoptic',
+      nativeId: 'E5449',
+      name: 'EW5449 Seattle',
+      latitude: 47.6,
+      longitude: -122.3,
+      aliases: ['cwop:EW5449'],
+      locator: { stid: 'E5449' },
+      alternateSources: [{
+        uid: 'cwop:EW5449',
+        vendor: 'cwop',
+        nativeId: 'EW5449',
+        locator: { callsign: 'EW5449' },
+        capabilities: caps,
+      }],
+    }),
+    station('NDBC45190', {
+      uid: 'synoptic:NDBC45190',
+      vendor: 'synoptic',
+      nativeId: 'NDBC45190',
+      name: 'Buoy 45190',
+      latitude: 43.0,
+      longitude: -86.2,
+      aliases: ['ndbc:45190'],
+      locator: { stid: 'NDBC45190' },
+      alternateSources: [{
+        uid: 'ndbc:45190',
+        vendor: 'ndbc',
+        nativeId: '45190',
+        locator: { stationId: '45190' },
+        capabilities: caps,
+      }],
+    }),
+    station('AGLA2', {
+      uid: 'synoptic:AGLA2',
+      vendor: 'synoptic',
+      nativeId: 'AGLA2',
+      name: 'Angel Creek RAWS',
+      latitude: 65.025,
+      longitude: -146.23,
+      aliases: ['raws:500742'],
+      locator: { stid: 'AGLA2' },
+      alternateSources: [{
+        uid: 'raws:500742',
+        vendor: 'raws',
+        nativeId: '500742',
+        locator: { wrccId: 'aang', nwsId: 'AGLA2' },
+        capabilities: caps,
+      }],
+    }),
+    station('APXA2', {
+      uid: 'synoptic:APXA2',
+      vendor: 'synoptic',
+      nativeId: 'APXA2',
+      name: 'Anchor Point',
+      latitude: 59.77,
+      longitude: -151.85,
+      aliases: ['iem:AK_DCP:APXA2'],
+      locator: { stid: 'APXA2' },
+      alternateSources: [{
+        uid: 'iem:AK_DCP:APXA2',
+        vendor: 'iem',
+        nativeId: 'AK_DCP:APXA2',
+        locator: { network: 'AK_DCP', stationId: 'APXA2' },
+        capabilities: caps,
+      }],
+    }),
+  ];
+
+  const fetchedUrls = [];
+  const mockFetch = async input => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    fetchedUrls.push(url);
+    if (url.includes('api.synopticdata.com')) {
+      return new Response(
+        JSON.stringify({ SUMMARY: { RESPONSE_CODE: 403, RESPONSE_MESSAGE: 'Token unauthorized' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('findu.com')) {
+      return new Response('EW5449>APRS,TCPIP*:@261155z4736.00N/12218.00W_270/010g015t055r000p000h50b10150', {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    }
+    if (url.includes('ndbc.noaa.gov')) {
+      return new Response(
+        '#STN     LAT      LON  YYYY MM DD hh mm WDIR WSPD   GST WVHT  DPD APD MWD   PRES  PTDY  ATMP  WTMP  DEWP  VIS   TIDE\n' +
+        '#text    deg      deg    yr mo dy hr mn degT  m/s   m/s    m  sec sec degT   hPa   hPa  degC  degC  degC  nmi     ft\n' +
+        '45190  43.000  -86.200 2026 10 26 11 55  280  6.5   8.0   MM   MM  MM  MM 1015.0    MM  12.0    MM    MM   MM     MM\n',
+        { status: 200, headers: { 'Content-Type': 'text/plain' } },
+      );
+    }
+    if (url.includes('services3.arcgis.com')) {
+      return new Response(
+        JSON.stringify({
+          features: [{
+            geometry: { x: -146.23, y: 65.025 },
+            attributes: {
+              StationID: '500742',
+              StationName: 'ANGEL CREEK',
+              ObservationTime: observedMs,
+              WindSpeed: 12,
+              WindDirection: 210,
+              WindGust: 18,
+              AirTemperature: 50,
+              Elevation: 1100,
+            },
+          }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('mesonet.agron.iastate.edu')) {
+      return new Response(
+        JSON.stringify({
+          data: [{
+            station: 'APXA2',
+            utc_valid: observedIso,
+            sknt: 10,
+            drct: 190,
+            gust: 14,
+            tmpf: 48,
+          }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const handler = createStationsApiHandler({
+    catalogue: catalogue(stations),
+    basePath: '/api/stations',
+    credentials: { synopticToken: 'denied-token' },
+    environment: { fetch: mockFetch, cache: memoryCache(), now: () => now, logger: () => {} },
+  });
+
+  // 1. Public /catalogue and /catalogue?profile=live strip alternateSources while retaining aliases.
+  const pubCat = await (await handler(request('catalogue'))).json();
+  for (const s of pubCat.stations) {
+    assert.deepEqual(s.locator, {});
+    assert.equal(s.alternateSources, undefined);
+  }
+  const liveCat = await (await handler(request('catalogue?profile=live'))).json();
+  for (const s of liveCat.stations) {
+    assert.deepEqual(s.locator, {});
+    assert.equal(s.alternateSources, undefined);
+  }
+
+  // 2. /feed: Synoptic batch 403 fails over all 4 stations to CWOP, NDBC, RAWS, IEM.
+  const ids = stations.map(s => s.uid).join(',');
+  const feedRes = await handler(request(`feed?ids=${encodeURIComponent(ids)}&history=0`));
+  assert.equal(feedRes.status, 200);
+  const feed = await feedRes.json();
+  assert.equal(feed.stations.length, 4);
+
+  const byId = new Map(feed.stations.map(s => [s.id, s]));
+  assert.equal(byId.get('synoptic:E5449').status, 'ok');
+  assert.equal(byId.get('synoptic:E5449').sourceLabel, 'CWOP / APRS');
+  assert.equal(byId.get('synoptic:NDBC45190').status, 'ok');
+  assert.equal(byId.get('synoptic:NDBC45190').sourceLabel, 'NOAA NDBC');
+  assert.equal(byId.get('synoptic:AGLA2').status, 'ok');
+  assert.equal(byId.get('synoptic:AGLA2').sourceLabel, 'NIFC RAWS');
+  assert.equal(byId.get('synoptic:APXA2').status, 'ok');
+  assert.equal(byId.get('synoptic:APXA2').sourceLabel, 'IEM / ASOS-DCP');
+
+  // 3. /current also fails over cleanly and serves cached alternate with canonical primary id.
+  const currentRes = await handler(request('current?station=synoptic:NDBC45190'));
+  assert.equal(currentRes.status, 200);
+  const current = await currentRes.json();
+  assert.equal(current.station.id, 'synoptic:NDBC45190');
+  assert.equal(current.station.status, 'ok');
+  assert.equal(current.station.sourceLabel, 'NOAA NDBC');
+});
+
+test('fresh + 6-day-stale APRS/CWOP pair fails over and serves the fresh reading', async () => {
+  const now = new Date('2026-10-26T12:00:00Z');
+  const staleIso = '2026-10-20T12:00:00Z';
+  const freshIso = '2026-10-26T11:55:00.000Z';
+  const caps = { gustLull: true, temperature: true, conditions: false, history: false, live: false };
+
+  const pairStation = station('E5449', {
+    uid: 'synoptic:E5449',
+    vendor: 'synoptic',
+    nativeId: 'E5449',
+    name: 'EW5449 Seattle',
+    latitude: 47.6,
+    longitude: -122.3,
+    aliases: ['synoptic:EW5449'],
+    locator: { stid: 'E5449' },
+    alternateSources: [{
+      uid: 'synoptic:EW5449',
+      vendor: 'synoptic',
+      nativeId: 'EW5449',
+      locator: { stid: 'EW5449' },
+      capabilities: caps,
+    }],
+  });
+
+  const mockFetch = async input => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const stid = (url.searchParams.get('stid') ?? '').toUpperCase();
+    if (stid === 'E5449') {
+      return new Response(
+        JSON.stringify({
+          SUMMARY: { RESPONSE_CODE: 1 },
+          STATION: [{
+            STID: 'E5449',
+            OBSERVATIONS: {
+              wind_speed_value_1: { value: 1.0, date_time: staleIso },
+              wind_direction_value_1: { value: 90, date_time: staleIso },
+            },
+          }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (stid === 'EW5449') {
+      return new Response(
+        JSON.stringify({
+          SUMMARY: { RESPONSE_CODE: 1 },
+          STATION: [{
+            STID: 'EW5449',
+            OBSERVATIONS: {
+              wind_speed_value_1: { value: 7.4, date_time: freshIso },
+              wind_direction_value_1: { value: 265, date_time: freshIso },
+            },
+          }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const handler = createStationsApiHandler({
+    catalogue: catalogue([pairStation]),
+    basePath: '/api/stations',
+    credentials: { synopticToken: 'valid-token' },
+    // Allow 10-day window so the 6-day-stale primary returns status:'ok' with stale observedAt.
+    synopticWithinMinutes: 14_400,
+    environment: { fetch: mockFetch, cache: memoryCache(), now: () => now, logger: () => {} },
+  });
+
+  const feedRes = await handler(request('feed?ids=synoptic:E5449&history=0'));
+  assert.equal(feedRes.status, 200);
+  const feed = await feedRes.json();
+  assert.equal(feed.stations.length, 1);
+  assert.equal(feed.stations[0].id, 'synoptic:E5449');
+  assert.equal(feed.stations[0].status, 'ok');
+  assert.equal(feed.stations[0].reading.observedAt, freshIso);
+  assert.equal(feed.stations[0].reading.windAvgMps, 7.4);
+
+  const curRes = await handler(request('current?station=synoptic:E5449'));
+  assert.equal(curRes.status, 200);
+  const cur = await curRes.json();
+  assert.equal(cur.station.id, 'synoptic:E5449');
+  assert.equal(cur.station.status, 'ok');
+  assert.equal(cur.station.reading.observedAt, freshIso);
+});
+
 test('revision-bound cursor pagination traverses full filtered sets deterministically and rejects revision mismatches with 409', async () => {
   const stations = Array.from({ length: 7 }, (_, idx) =>
     station(`us-${idx}`, {

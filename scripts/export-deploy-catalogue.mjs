@@ -147,6 +147,9 @@ export function buildDeployArtifacts(catalogue, {
   if (publicDocument.stations.some(station => Object.keys(station.locator).length > 0)) {
     throw new Error('Public catalogue still contains locators');
   }
+  if (publicDocument.stations.some(station => (station.alternateSources?.length ?? 0) > 0)) {
+    throw new Error('Public catalogue still contains alternateSources');
+  }
   const geojson = catalogueToGeoJson(publicDocument.stations, catalogue.generatedAt);
   if (publicDocument.generatedAt !== catalogue.generatedAt || geojson.generatedAt !== catalogue.generatedAt) {
     throw new Error('generatedAt differs between hydrated, public and GeoJSON documents');
@@ -156,6 +159,9 @@ export function buildDeployArtifacts(catalogue, {
   const liveDocument = toLiveCatalogueDocument(publicDocument);
   if (liveDocument.stations.some(station => Object.keys(station.locator).length > 0)) {
     throw new Error('Live catalogue still contains locators');
+  }
+  if (liveDocument.stations.some(station => (station.alternateSources?.length ?? 0) > 0)) {
+    throw new Error('Live catalogue still contains alternateSources');
   }
   const liveBytes = gzipSync(Buffer.from(JSON.stringify(liveDocument)));
   const liveGeojson = catalogueToGeoJson(liveDocument.stations, catalogue.generatedAt);

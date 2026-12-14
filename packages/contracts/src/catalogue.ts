@@ -82,6 +82,14 @@ export type StationPlace = (typeof STATION_PLACES)[number];
 export type StationLocatorValue = string | number | boolean;
 export type StationLocator = Readonly<Record<string, StationLocatorValue>>;
 
+export interface AlternateStationSource {
+  readonly uid: string;
+  readonly vendor: StationVendor;
+  readonly nativeId: string;
+  readonly locator: StationLocator;
+  readonly capabilities: StationCapabilities;
+}
+
 export interface StationLaunchContext {
   readonly nearestLaunchSlug: string;
   readonly nearestLaunchName: string;
@@ -123,6 +131,11 @@ export interface CatalogueStation {
   /** Center elevation minus the mean of the 1 km ring, in metres. */
   readonly tpiM?: number | null;
   readonly aliases?: readonly string[] | null;
+  /**
+   * Verified alternate upstream routes for the same physical instrument.
+   * Present only in hydrated server catalogues; stripped from all public outputs.
+   */
+  readonly alternateSources?: readonly AlternateStationSource[] | null;
   readonly launchContext?: StationLaunchContext | null;
   readonly locator: StationLocator;
 }
@@ -297,6 +310,19 @@ const isoTimestampSchema = z.iso.datetime({ offset: true });
 
 const locatorValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
 
+export const alternateStationSourceSchema: z.ZodType<AlternateStationSource> = z
+  .object({
+    uid: z.string().min(3),
+    vendor: z.enum(STATION_VENDORS),
+    nativeId: z.string().trim().min(1),
+    locator: z.record(z.string(), locatorValueSchema),
+    capabilities: capabilitiesSchema,
+  })
+  .refine(source => source.uid === `${source.vendor}:${source.nativeId}`, {
+    message: 'alternate source uid must match `${vendor}:${nativeId}`',
+    path: ['uid'],
+  });
+
 export const stationLaunchContextSchema: z.ZodType<StationLaunchContext> = z.object({
   nearestLaunchSlug: z.string().min(1),
   nearestLaunchName: z.string().min(1),
@@ -332,6 +358,7 @@ export const catalogueStationSchema: z.ZodType<CatalogueStation> = z
       const parsed = parseStationUid(uid);
       return parsed !== null && uid === `${parsed.vendor}:${parsed.nativeId}`;
     }, { message: 'expected a canonical station UID' })).nullish(),
+    alternateSources: z.array(alternateStationSourceSchema).nullish(),
     launchContext: stationLaunchContextSchema.nullish(),
     locator: z.record(z.string(), locatorValueSchema),
   })
@@ -478,6 +505,50 @@ function compareAscii(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function mergeAlternateSources(
+  primary: CatalogueStation,
+  secondary: CatalogueStation,
+  sameSite: boolean,
+): AlternateStationSource[] | undefined {
+  const byUid = new Map<string, AlternateStationSource>();
+  const add = (source: AlternateStationSource): void => {
+    if (source.uid === primary.uid) return;
+    const existing = byUid.get(source.uid);
+    if (!existing) {
+      byUid.set(source.uid, {
+        uid: source.uid,
+        vendor: source.vendor,
+        nativeId: source.nativeId,
+        locator: { ...source.locator },
+        capabilities: { ...source.capabilities },
+      });
+      return;
+    }
+    byUid.set(source.uid, {
+      ...existing,
+      locator: { ...existing.locator, ...source.locator },
+      capabilities: { ...existing.capabilities, ...source.capabilities },
+    });
+  };
+
+  if (sameSite) {
+    for (const source of secondary.alternateSources ?? []) add(source);
+    if (secondary.uid !== primary.uid) {
+      add({
+        uid: secondary.uid,
+        vendor: secondary.vendor,
+        nativeId: secondary.nativeId,
+        locator: secondary.locator,
+        capabilities: secondary.capabilities,
+      });
+    }
+  }
+  for (const source of primary.alternateSources ?? []) add(source);
+
+  if (byUid.size === 0) return undefined;
+  return [...byUid.values()].sort(compareAlternateStationSources);
+}
+
 function mergeTwoStations(
   primary: CatalogueStation,
   secondary: CatalogueStation,
@@ -485,11 +556,12 @@ function mergeTwoStations(
   const sameSite = distanceKm(primary, secondary) <= 50;
   const aliasSet = new Set<string>([
     ...(primary.aliases ?? []),
-    ...(secondary.aliases ?? []),
+    ...(sameSite ? (secondary.aliases ?? []) : []),
   ]);
   if (secondary.uid !== primary.uid) aliasSet.add(secondary.uid);
   aliasSet.delete(primary.uid);
   const aliases = aliasSet.size > 0 ? [...aliasSet].sort(compareAscii) : primary.aliases ?? undefined;
+  const alternateSources = mergeAlternateSources(primary, secondary, sameSite);
   const declaredFavorableDirections =
     primary.declaredFavorableDirections ??
     (sameSite ? secondary.declaredFavorableDirections : null) ??
@@ -514,6 +586,7 @@ function mergeTwoStations(
     ...(declaredFavorableDirections !== undefined ? { declaredFavorableDirections } : {}),
     ...(launchContext !== undefined ? { launchContext } : {}),
     ...(aliases !== undefined ? { aliases } : {}),
+    ...(alternateSources !== undefined ? { alternateSources } : {}),
     locator: primary.uid === secondary.uid
       ? { ...secondary.locator, ...primary.locator }
       : { ...primary.locator },
@@ -576,55 +649,179 @@ const VENDOR_PRIORITY: Readonly<Record<StationVendor, number>> = {
   custom: 20,
 };
 
-function stationPriority(station: CatalogueStation): number {
-  if (station.vendor === 'avalanche' && /^mesowest-/i.test(station.nativeId)) {
+function alternateSourcePriority(
+  source: Pick<AlternateStationSource, 'vendor' | 'nativeId'>,
+): number {
+  if (source.vendor === 'avalanche' && /^mesowest-/i.test(source.nativeId)) {
     return VENDOR_PRIORITY.synoptic - 1;
   }
-  return VENDOR_PRIORITY[station.vendor];
+  return VENDOR_PRIORITY[source.vendor];
 }
 
-function canonicalStationCode(station: CatalogueStation): string | null {
+/** Deterministic failover ordering for alternate sources: highest direct-vendor priority first, then ASCII UID. */
+export function compareAlternateStationSources(
+  a: Pick<AlternateStationSource, 'uid' | 'vendor' | 'nativeId'>,
+  b: Pick<AlternateStationSource, 'uid' | 'vendor' | 'nativeId'>,
+): number {
+  return alternateSourcePriority(b) - alternateSourcePriority(a) || compareAscii(a.uid, b.uid);
+}
+
+function stationPriority(station: CatalogueStation): number {
+  return alternateSourcePriority(station);
+}
+
+const MAX_DEDUP_ELEVATION_DIFF_M = 150;
+const MAX_CO_LOCATED_IDENTITY_KM = 0.05;
+const MAX_AIRPORT_IDENTITY_KM = 5;
+
+function elevationsAgree(a: CatalogueStation, b: CatalogueStation): boolean {
+  if (a.elevationM === null || b.elevationM === null) return true;
+  return Math.abs(a.elevationM - b.elevationM) <= MAX_DEDUP_ELEVATION_DIFF_M;
+}
+
+function normalizeCwopCallsign(raw: string): string {
+  const id = raw.trim().toUpperCase();
+  const aprsShort = /^([CDEFG])(\d{4})$/.exec(id);
+  if (aprsShort) return `${aprsShort[1]}W${aprsShort[2]}`;
+  return id;
+}
+
+interface CanonicalCodeEntry {
+  readonly code: string;
+  readonly maxDistanceKm: number;
+}
+
+function canonicalStationCodes(station: CatalogueStation): CanonicalCodeEntry[] {
+  const byCode = new Map<string, number>();
+  const add = (code: string, maxDistanceKm: number): void => {
+    const existing = byCode.get(code);
+    if (existing === undefined || maxDistanceKm > existing) {
+      byCode.set(code, maxDistanceKm);
+    }
+  };
+
+  const nativeUpper = station.nativeId.trim().toUpperCase();
+  const aliases = station.aliases ?? [];
+
   const icao =
     typeof station.locator.icaoId === 'string'
       ? station.locator.icaoId.trim().toUpperCase()
       : null;
-  if (icao && /^[A-Z0-9]{4}$/.test(icao)) return `icao:${icao}`;
+  if (icao && /^[A-Z0-9]{4}$/.test(icao)) add(`icao:${icao}`, MAX_AIRPORT_IDENTITY_KM);
 
   if (
     (station.vendor === 'awc' || station.vendor === 'nws' || station.vendor === 'eccc') &&
-    /^[A-Z][A-Z0-9]{3}$/.test(station.nativeId.toUpperCase())
+    /^[A-Z][A-Z0-9]{3}$/.test(nativeUpper)
   ) {
-    return `icao:${station.nativeId.toUpperCase()}`;
+    add(`icao:${nativeUpper}`, MAX_AIRPORT_IDENTITY_KM);
   }
+
   if (station.vendor === 'iem') {
-    // IEM IDs are also used by non-airport networks and are not all ICAO identifiers.
-    if (typeof station.locator.network === 'string'
-      && !/(?:^|_)ASOS$/i.test(station.locator.network)) return null;
-    const id = (typeof station.locator.stationId === 'string'
-      ? station.locator.stationId
-      : station.nativeId).trim().toUpperCase();
-    if (/^[A-Z0-9]{3}$/.test(id) && station.country === 'US') {
-      return `icao:K${id}`;
-    }
-    if (/^[A-Z][A-Z0-9]{3}$/.test(id)) {
-      return `icao:${id}`;
+    const colon = nativeUpper.indexOf(':');
+    const locatorNetwork =
+      typeof station.locator.network === 'string' ? station.locator.network.trim().toUpperCase() : '';
+    const network = locatorNetwork || (colon > 0 ? nativeUpper.slice(0, colon) : '');
+    const id = (
+      typeof station.locator.stationId === 'string'
+        ? station.locator.stationId
+        : colon > 0
+          ? nativeUpper.slice(colon + 1)
+          : nativeUpper
+    )
+      .trim()
+      .toUpperCase();
+
+    const isAsos = network.length === 0 || /(?:^|_)ASOS$/i.test(network);
+    if (isAsos) {
+      if (/^[A-Z0-9]{3}$/.test(id) && station.country === 'US') {
+        add(`icao:K${id}`, MAX_AIRPORT_IDENTITY_KM);
+      } else if (/^[A-Z][A-Z0-9]{3}$/.test(id)) {
+        add(`icao:${id}`, MAX_AIRPORT_IDENTITY_KM);
+      }
+    } else if (/^[A-Z0-9]{5}$/.test(id)) {
+      add(`nwsli:${id}`, MAX_CO_LOCATED_IDENTITY_KM);
     }
   }
+
+  if (station.vendor === 'synoptic') {
+    const isCwopLike =
+      aliases.some(alias => alias.startsWith('cwop:')) ||
+      /^(?:A[P-Z]\d{3}|[CDEFG]W?\d{4})$/.test(nativeUpper);
+
+    if (/^[A-Z][A-Z0-9]{3}$/.test(nativeUpper)) {
+      add(`icao:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+    }
+    if (/^[A-Z0-9]{5}$/.test(nativeUpper) && !isCwopLike) {
+      add(`nwsli:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+    }
+    const ndbcPref = /^NDBC([A-Z0-9]{5})$/.exec(nativeUpper);
+    if (ndbcPref) {
+      add(`ndbc:${ndbcPref[1]!}`, MAX_CO_LOCATED_IDENTITY_KM);
+    }
+    if (/^\d{5}$/.test(nativeUpper)) {
+      add(`ndbc:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+    }
+    const aprs = /^([CDEFG])W?(\d{4})$/.exec(nativeUpper);
+    if (aprs) {
+      add(`cwop:${aprs[1]!}W${aprs[2]!}`, MAX_CO_LOCATED_IDENTITY_KM);
+    }
+    if (isCwopLike) {
+      const lead = /^([A-Z0-9]{4,7})(?:\s|$)/.exec(station.name.trim().toUpperCase());
+      if (lead) {
+        const token = lead[1]!;
+        if (/^[CDEFG]W\d{4}$/.test(token) || /^[A-Z]{1,2}\d[A-Z]{1,3}$/.test(token)) {
+          add(`cwop:${normalizeCwopCallsign(token)}`, MAX_CO_LOCATED_IDENTITY_KM);
+        }
+      }
+    }
+  }
+
+  if (station.vendor === 'cwop' && nativeUpper.length > 0) {
+    add(`cwop:${normalizeCwopCallsign(nativeUpper)}`, MAX_CO_LOCATED_IDENTITY_KM);
+  }
+
+  if (station.vendor === 'ndbc' && /^[A-Z0-9]{5}$/.test(nativeUpper)) {
+    add(`ndbc:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+    add(`nwsli:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+  }
+
+  if (station.vendor === 'raws' && /^[A-Z0-9]{5}$/.test(nativeUpper) && !/^\d{5}$/.test(nativeUpper)) {
+    add(`nwsli:${nativeUpper}`, MAX_CO_LOCATED_IDENTITY_KM);
+  }
+
   const nwsId =
     typeof station.locator.nwsId === 'string'
       ? station.locator.nwsId.trim().toUpperCase()
       : null;
-  if (nwsId && /^[A-Z0-9]{5}$/.test(nwsId)) return `nwsli:${nwsId}`;
+  if (nwsId && /^[A-Z0-9]{5}$/.test(nwsId)) add(`nwsli:${nwsId}`, MAX_AIRPORT_IDENTITY_KM);
 
   const mesoWestId =
     typeof station.locator.mesoWestId === 'string'
       ? station.locator.mesoWestId.trim().toUpperCase()
       : station.vendor === 'synoptic' && station.locator.mnetId === '2'
-        ? station.nativeId.trim().toUpperCase()
+        ? nativeUpper
         : null;
-  if (mesoWestId && /^[A-Z0-9]{4,8}$/.test(mesoWestId)) return `mesowest:${mesoWestId}`;
+  if (mesoWestId && /^[A-Z0-9]{4,8}$/.test(mesoWestId)) {
+    add(`mesowest:${mesoWestId}`, MAX_AIRPORT_IDENTITY_KM);
+  }
 
-  return null;
+  for (const alias of aliases) {
+    if (alias.startsWith('synoptic:')) {
+      const sid = alias.slice('synoptic:'.length).trim().toUpperCase();
+      if (/^[A-Z0-9]{5}$/.test(sid) && !/^(?:A[P-Z]\d{3}|[CDEFG]\d{4})$/.test(sid)) {
+        add(`nwsli:${sid}`, MAX_CO_LOCATED_IDENTITY_KM);
+      }
+      const ndbcPref = /^NDBC([A-Z0-9]{5})$/.exec(sid);
+      if (ndbcPref) add(`ndbc:${ndbcPref[1]!}`, MAX_CO_LOCATED_IDENTITY_KM);
+    } else if (alias.startsWith('cwop:')) {
+      const cid = alias.slice('cwop:'.length).trim().toUpperCase();
+      if (cid.length > 0) {
+        add(`cwop:${normalizeCwopCallsign(cid)}`, MAX_CO_LOCATED_IDENTITY_KM);
+      }
+    }
+  }
+
+  return [...byCode.entries()].map(([code, maxDistanceKm]) => ({ code, maxDistanceKm }));
 }
 
 function normalizeStationName(name: string): string {
@@ -636,8 +833,10 @@ function normalizeStationName(name: string): string {
 
 /**
  * Cross-network deduplicator that merges identical stations across overlapping feeds
- * (e.g. `awc:KSEA` + `nws:KSEA` + `iem:WA_ASOS:SEA`, or `holfuy:1652` + `windsmobi:holfuy-1652`),
- * retaining the highest-priority direct provider as primary and recording secondary UIDs in `aliases`.
+ * (e.g. `awc:KSEA` + `nws:KSEA` + `iem:WA_ASOS:SEA`, `ndbc:45190` + `synoptic:NDBC45190`,
+ * `cwop:CW2399` + `synoptic:C2399`, or `holfuy:1652` + `windsmobi:holfuy-1652`),
+ * retaining the highest-priority direct provider as primary, recording secondary UIDs in
+ * `aliases`, and preserving verified secondary routes in `alternateSources`.
  */
 export function deduplicateCatalogueStations(
   stations: readonly CatalogueStation[],
@@ -664,33 +863,52 @@ export function deduplicateCatalogueStations(
     const b = root(right);
     parents[Math.max(a, b)] = Math.min(a, b);
   };
-  const byIdentity = new Map<string, number>();
-  const byCanonicalCode = new Map<string, number[]>();
+  const byIdentity = new Map<string, number[]>();
+  const byCanonicalCode = new Map<string, { index: number; maxDistanceKm: number }[]>();
   const byName = new Map<string, number[]>();
 
   for (let index = 0; index < sorted.length; index += 1) {
     const candidate = sorted[index]!;
     for (const identity of [candidate.uid, ...(candidate.aliases ?? [])]) {
-      const existing = byIdentity.get(identity);
-      if (existing !== undefined) union(index, existing);
-      else byIdentity.set(identity, index);
-    }
-    const code = canonicalStationCode(candidate);
-    if (code !== null) {
-      const matches = byCanonicalCode.get(code) ?? [];
+      const matches = byIdentity.get(identity) ?? [];
       for (const previous of matches) {
-        if (distanceKm(sorted[previous]!, candidate) <= 5) union(index, previous);
+        const existing = sorted[previous]!;
+        if (
+          distanceKm(existing, candidate) <= MAX_AIRPORT_IDENTITY_KM &&
+          elevationsAgree(existing, candidate)
+        ) {
+          union(index, previous);
+        }
       }
       matches.push(index);
-      byCanonicalCode.set(code, matches);
+      byIdentity.set(identity, matches);
     }
-    // Compare only equal names, rather than scanning the entire catalogue.
+    for (const entry of canonicalStationCodes(candidate)) {
+      const matches = byCanonicalCode.get(entry.code) ?? [];
+      for (const previous of matches) {
+        const existing = sorted[previous.index]!;
+        const limitKm = Math.min(entry.maxDistanceKm, previous.maxDistanceKm);
+        if (
+          distanceKm(existing, candidate) <= limitKm &&
+          elevationsAgree(existing, candidate)
+        ) {
+          union(index, previous.index);
+        }
+      }
+      matches.push({ index, maxDistanceKm: entry.maxDistanceKm });
+      byCanonicalCode.set(entry.code, matches);
+    }
+    // Compare only equal full names, rather than scanning the entire catalogue.
     const name = normalizeStationName(candidate.name);
     if (name.length >= 4) {
       const matches = byName.get(name) ?? [];
       for (const previous of matches) {
         const existing = sorted[previous]!;
-        if (existing.vendor !== candidate.vendor && distanceKm(existing, candidate) <= 0.06) {
+        if (
+          existing.vendor !== candidate.vendor &&
+          distanceKm(existing, candidate) <= 0.06 &&
+          elevationsAgree(existing, candidate)
+        ) {
           union(index, previous);
         }
       }
@@ -706,14 +924,28 @@ export function deduplicateCatalogueStations(
     const primary = merged.get(identity);
     merged.set(identity, primary ? mergeTwoStations(primary, candidate) : candidate);
   }
+  const survivingUids = new Set<string>();
+  for (const station of merged.values()) survivingUids.add(station.uid);
+
   return [...merged.values()]
     .map(station => {
       const category = station.category ?? defaultCategoryForVendor(station.vendor);
       const place = station.place ?? defaultPlaceForStation(station) ?? undefined;
+      const filteredAliases = station.aliases?.filter(
+        alias => alias !== station.uid && !survivingUids.has(alias),
+      );
+      const filteredAlternates = station.alternateSources?.filter(
+        source => source.uid !== station.uid && !survivingUids.has(source.uid),
+      );
+      const { aliases: _oldAliases, alternateSources: _oldAlternates, ...rest } = station;
       return {
-        ...station,
+        ...rest,
         category,
         ...(place !== undefined ? { place } : {}),
+        ...(filteredAliases && filteredAliases.length > 0 ? { aliases: filteredAliases } : {}),
+        ...(filteredAlternates && filteredAlternates.length > 0
+          ? { alternateSources: filteredAlternates }
+          : {}),
       };
     })
     .sort((a, b) => compareAscii(a.uid, b.uid));

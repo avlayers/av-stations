@@ -491,3 +491,173 @@ test('contract boundary normalizes longitude=180 to -180 and validates IANA time
   });
   assert.equal(parsedBatch?.stations.length, 2_000);
 });
+
+test('verified cross-vendor deduplication merges NWSLI, NDBC, CWOP/APRS pairs, preserves alternateSources, and strips them from public outputs', () => {
+  // 1. IEM DCP + RAWS + Synoptic sharing NWSLI within <= 50 m and agreeing elevation
+  const iemDcp = record('iem', 'AK_DCP:AGLA2', {
+    name: 'ANGEL CREEK RAWS',
+    latitude: 65.025,
+    longitude: -146.23,
+    elevationM: 306,
+    locator: { network: 'AK_DCP', stationId: 'AGLA2' },
+  });
+  const raws = record('raws', '500742', {
+    name: 'ANGEL CREEK',
+    latitude: 65.025,
+    longitude: -146.23,
+    elevationM: 335,
+    aliases: ['synoptic:AGLA2'],
+    locator: { wrccId: 'aang', nwsId: 'AGLA2' },
+  });
+  const synRaws = record('synoptic', 'AGLA2', {
+    name: 'ANGEL CREEK',
+    latitude: 65.025,
+    longitude: -146.23,
+    elevationM: 330,
+    locator: { stid: 'AGLA2' },
+  });
+
+  // 2. NDBC + Synoptic (both NDBC-prefixed and 5-digit buoy ID)
+  const ndbc = record('ndbc', '45190', {
+    name: 'NDBC Station 45190',
+    latitude: 43.0,
+    longitude: -86.2,
+    elevationM: 175,
+    locator: { stationId: '45190' },
+  });
+  const synNdbc = record('synoptic', 'NDBC45190', {
+    name: 'Lake Michigan Buoy',
+    latitude: 43.0,
+    longitude: -86.2,
+    elevationM: 176,
+    locator: { stid: 'NDBC45190' },
+  });
+
+  // 3. CWOP + Synoptic APRS/CWOP pair (E5449 <-> EW5449)
+  const cwop = record('cwop', 'EW5449', {
+    name: 'CWOP EW5449',
+    latitude: 47.6,
+    longitude: -122.3,
+    elevationM: 100,
+    locator: { callsign: 'EW5449' },
+  });
+  const synOld = record('synoptic', 'E5449', {
+    name: 'EW5449 Seattle',
+    latitude: 47.6,
+    longitude: -122.3,
+    elevationM: 102,
+    locator: { stid: 'E5449' },
+  });
+  const synNew = record('synoptic', 'EW5449', {
+    name: 'EW5449 Seattle',
+    latitude: 47.6,
+    longitude: -122.3,
+    elevationM: 102,
+    locator: { stid: 'EW5449' },
+  });
+
+  const merged = deduplicateCatalogueStations([
+    synRaws, iemDcp, raws,
+    synNdbc, ndbc,
+    synOld, synNew, cwop,
+  ]);
+  assert.equal(merged.length, 3);
+
+  const rawsPrimary = merged.find(s => s.uid === 'raws:500742');
+  assert.ok(rawsPrimary);
+  assert.deepEqual(rawsPrimary.aliases, ['iem:AK_DCP:AGLA2', 'synoptic:AGLA2']);
+  assert.deepEqual(
+    rawsPrimary.alternateSources?.map(s => s.uid),
+    ['iem:AK_DCP:AGLA2', 'synoptic:AGLA2'],
+  );
+  assert.deepEqual(rawsPrimary.alternateSources?.[0]?.locator, { network: 'AK_DCP', stationId: 'AGLA2' });
+
+  const ndbcPrimary = merged.find(s => s.uid === 'ndbc:45190');
+  assert.ok(ndbcPrimary);
+  assert.deepEqual(ndbcPrimary.aliases, ['synoptic:NDBC45190']);
+  assert.deepEqual(ndbcPrimary.alternateSources?.map(s => s.uid), ['synoptic:NDBC45190']);
+
+  const cwopPrimary = merged.find(s => s.uid === 'cwop:EW5449');
+  assert.ok(cwopPrimary);
+  assert.deepEqual(cwopPrimary.aliases, ['synoptic:E5449', 'synoptic:EW5449']);
+  assert.deepEqual(cwopPrimary.alternateSources?.map(s => s.uid), ['synoptic:E5449', 'synoptic:EW5449']);
+
+  // Public catalogue strips both locator and alternateSources while retaining aliases.
+  const pub = toPublicCatalogueStation(rawsPrimary);
+  assert.deepEqual(pub.locator, {});
+  assert.equal(pub.alternateSources, undefined);
+  assert.deepEqual(pub.aliases, ['iem:AK_DCP:AGLA2', 'synoptic:AGLA2']);
+});
+
+test('distinct co-sited mountain sensors and elevation-mismatched IDs are never falsely merged', () => {
+  const windnerd = record('windnerd', 'tiger-north', {
+    name: 'Tiger Mtn North',
+    latitude: 47.4995,
+    longitude: -122.009,
+    elevationM: 730,
+  });
+  const holfuy = record('holfuy', '9999', {
+    name: 'Tiger Mtn South',
+    latitude: 47.4995,
+    longitude: -122.009,
+    elevationM: 730,
+  });
+  const snotel = record('snotel', '888', {
+    name: 'Tiger Summit SNOTEL',
+    latitude: 47.4995,
+    longitude: -122.009,
+    elevationM: 730,
+  });
+  assert.equal(deduplicateCatalogueStations([windnerd, holfuy, snotel]).length, 3);
+
+  // Reassigned ID with >150 m elevation disagreement at identical coordinates must not merge.
+  const iemRwis = record('iem', 'CO_RWIS:CO069', {
+    name: 'Punkin Center (47)',
+    latitude: 39.63,
+    longitude: -106.07,
+    elevationM: 1630,
+    locator: { network: 'CO_RWIS', stationId: 'CO069' },
+  });
+  const synRwis = record('synoptic', 'CO069', {
+    name: 'Silverthorne RWIS',
+    latitude: 39.63,
+    longitude: -106.07,
+    elevationM: 2747,
+    locator: { stid: 'CO069' },
+  });
+  assert.equal(deduplicateCatalogueStations([iemRwis, synRwis]).length, 2);
+});
+
+test('moved station breaks outdated alias and identifier pairing', () => {
+  const raws = record('raws', '500742', {
+    name: 'ANGEL CREEK',
+    latitude: 65.025,
+    longitude: -146.23,
+    elevationM: 335,
+    aliases: ['synoptic:AGLA2'],
+    alternateSources: [{
+      uid: 'synoptic:AGLA2',
+      vendor: 'synoptic',
+      nativeId: 'AGLA2',
+      locator: { stid: 'AGLA2' },
+      capabilities: station.capabilities,
+    }],
+    locator: { wrccId: 'aang', nwsId: 'AGLA2' },
+  });
+  // synoptic:AGLA2 relocated ~11 km north.
+  const movedSynoptic = record('synoptic', 'AGLA2', {
+    name: 'ANGEL CREEK NEW SITE',
+    latitude: 65.125,
+    longitude: -146.23,
+    elevationM: 340,
+    locator: { stid: 'AGLA2' },
+  });
+
+  const result = deduplicateCatalogueStations([raws, movedSynoptic]);
+  assert.equal(result.length, 2);
+  const rawsOut = result.find(s => s.uid === 'raws:500742');
+  const synOut = result.find(s => s.uid === 'synoptic:AGLA2');
+  assert.ok(rawsOut && synOut);
+  assert.equal(rawsOut.aliases, undefined);
+  assert.equal(rawsOut.alternateSources, undefined);
+});
