@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { CATALOGUE_SCHEMA_VERSION } from '@stations/contracts';
 import { INITIAL_SEED_STATIONS, memoryCache } from '@stations/providers';
 import { createWorkerRouter, unfilteredCatalogueKind } from '../router.ts';
@@ -20,7 +21,7 @@ function publicObjects() {
   const objects = {
     json: { etag: '"json-etag"', bytes: encoder.encode('{"stations":"public-json"}'), contentEncoding: null },
     geojson: { etag: '"geojson-etag"', bytes: encoder.encode('{"type":"FeatureCollection"}'), contentEncoding: null },
-    live: { etag: '"live-etag"', bytes: encoder.encode('compressed-live-catalogue'), contentEncoding: 'gzip' },
+    live: { etag: '"live-etag"', bytes: gzipSync(encoder.encode('{"stations":"live-json"}')), contentEncoding: 'gzip' },
   };
   const calls = [];
   return {
@@ -262,6 +263,7 @@ test('unfiltered catalogue streams the published object with cache and CORS head
   assert.equal(json.headers.get('Vary'), 'Accept-Encoding');
   assert.equal(json.headers.get('Content-Encoding'), null);
   assert.equal(json.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  assert.equal(json.headers.get('Access-Control-Expose-Headers'), 'Age, ETag');
   assert.equal(json.headers.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(json.headers.get('Content-Length'), '26');
   assert.equal(await json.text(), '{"stations":"public-json"}');
@@ -272,18 +274,33 @@ test('unfiltered catalogue streams the published object with cache and CORS head
   assert.equal(geojson.headers.get('ETag'), '"geojson-etag"');
   assert.equal(await geojson.text(), '{"type":"FeatureCollection"}');
 
-  // The lean profile streams the pre-gzipped object with its encoding echoed.
-  const live = await router(request('/api/stations/catalogue?profile=live'));
+  // The lean profile streams the pre-gzipped object with its encoding echoed when the client accepts gzip.
+  const live = await router(request('/api/stations/catalogue?profile=live', { headers: { 'Accept-Encoding': 'gzip, br' } }));
   assert.equal(live.status, 200);
   assert.equal(live.headers.get('Content-Type'), 'application/json; charset=utf-8');
   assert.equal(live.headers.get('Content-Encoding'), 'gzip');
+  assert.equal(live.headers.get('Access-Control-Expose-Headers'), 'Age, ETag');
   assert.equal(live.headers.get('Vary'), 'Accept-Encoding');
   assert.equal(live.headers.get('ETag'), '"live-etag"');
-  assert.equal(await live.text(), 'compressed-live-catalogue');
+  assert.equal(gunzipSync(Buffer.from(await live.arrayBuffer())).toString('utf8'), '{"stations":"live-json"}');
+
+  // When a client omits gzip from Accept-Encoding, the Worker decompresses and drops Content-Encoding/Content-Length.
+  const plainLive = await router(request('/api/stations/catalogue?profile=live', { headers: { 'Accept-Encoding': 'identity' } }));
+  assert.equal(plainLive.status, 200);
+  assert.equal(plainLive.headers.get('Content-Encoding'), null);
+  assert.equal(plainLive.headers.get('Content-Length'), null);
+  assert.deepEqual(await plainLive.json(), { stations: 'live-json' });
+
+  const rejectedGzip = await router(request('/api/stations/catalogue?profile=live', { headers: { 'Accept-Encoding': 'gzip;q=0, *;q=1' } }));
+  assert.equal(rejectedGzip.status, 200);
+  assert.equal(rejectedGzip.headers.get('Content-Encoding'), null);
+  assert.deepEqual(await rejectedGzip.json(), { stations: 'live-json' });
 
   assert.deepEqual(objects.calls, [
     { kind: 'json', ifNoneMatch: null },
     { kind: 'geojson', ifNoneMatch: null },
+    { kind: 'live', ifNoneMatch: null },
+    { kind: 'live', ifNoneMatch: null },
     { kind: 'live', ifNoneMatch: null },
   ]);
   assert.equal(hydratedLoads(), 0, 'public objects never load the hydrated catalogue');
@@ -357,4 +374,16 @@ test('requests outside /api/stations are delegated to static assets', async () =
   const notFound = await router(request('/api/stations'));
   assert.equal(notFound.status, 404);
   assert.equal(hydratedLoads(), 0, 'unknown API routes are rejected before the catalogue is loaded');
+});
+
+test('cold-start loadHydrated rejection returns 503 with CORS and no-store headers', async () => {
+  const { router } = createFixture({
+    loadHydrated: async () => { throw new Error('Catalogue refresh timed out'); },
+  });
+  const response = await router(request('/api/stations/feed?ids=awc:KSEA'));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.deepEqual(await response.json(), { error: 'catalogue unavailable' });
 });

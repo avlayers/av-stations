@@ -39,6 +39,7 @@ const CONTENT_TYPES: Record<PublicCatalogueKind, string> = {
 };
 
 const CATALOGUE_CACHE_CONTROL = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=86400';
+const RESPONSE_CACHE_VERSION = 'v2';
 const SELECTION_PARAMS = new Set(['ids', 'station', 'bbox', 'near', 'limit', 'country', 'vendor', 'category', 'place', 'landform', 'launch']);
 
 /**
@@ -106,12 +107,12 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
     if (request.method === 'GET' || isHead) {
       const kind = unfilteredCatalogueKind(url);
       if (kind) {
-        const key = new Request(new URL(`/__stations-cache/${await scope}/catalogue/${kind}`, url));
+        const key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/catalogue/${kind}`, url));
         const hit = catalogueSeconds > 0 ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs) : null;
-        if (hit) return conditionalResponse(hit, request);
+        if (hit) return negotiateEncoding(conditionalResponse(hit, request), request);
         const response = await publicCatalogueResponse(deps, kind, request.headers.get('If-None-Match'), isHead);
         if (!isHead) await store(key, response, catalogueSeconds, context);
-        return response;
+        return negotiateEncoding(response, request);
       }
     }
     const eligible = responseSeconds > 0 && (request.method === 'GET' || isHead)
@@ -123,7 +124,7 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
     if (eligible && deps.responseCache) {
       const canonical = new URL(url);
       canonical.searchParams.sort();
-      key = new Request(new URL(`/__stations-cache/${await scope}/live/${await identity(canonical.pathname + canonical.search)}`, url));
+      key = new Request(new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/live/${await identity(canonical.pathname + canonical.search)}`, url));
       const hit = await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs);
       if (hit && (!catalogueRevision || hit.headers.get('X-Station-Catalogue-Revision') === catalogueRevision)) {
         hit.headers.set('X-Response-Cache', 'hit');
@@ -158,6 +159,41 @@ async function identity(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function acceptsGzip(acceptEncoding: string | null): boolean {
+  if (!acceptEncoding) return false;
+  let wildcard: number | null = null;
+  for (const part of acceptEncoding.split(',')) {
+    const [rawCoding, ...params] = part.trim().split(';');
+    const coding = rawCoding?.trim().toLowerCase();
+    if (!coding) continue;
+    let q = 1;
+    for (const param of params) {
+      const [k, v] = param.trim().split('=');
+      if (k?.trim().toLowerCase() === 'q') {
+        const parsed = Number(v?.trim());
+        q = Number.isFinite(parsed) ? parsed : 0;
+      }
+    }
+    if (coding === 'gzip' || coding === 'x-gzip') return q > 0;
+    if (coding === '*') wildcard = q;
+  }
+  return wildcard !== null && wildcard > 0;
+}
+
+function negotiateEncoding(response: Response, request: Request): Response {
+  if (response.headers.get('Content-Encoding') !== 'gzip' || acceptsGzip(request.headers.get('Accept-Encoding'))) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Encoding');
+  headers.delete('Content-Length');
+  if (!response.body) return new Response(null, { status: response.status, headers });
+  return new Response(
+    response.body.pipeThrough(new DecompressionStream('gzip')),
+    { status: response.status, headers },
+  );
+}
+
 async function publicCatalogueResponse(
   deps: WorkerRouterDeps,
   kind: PublicCatalogueKind,
@@ -180,6 +216,7 @@ async function publicCatalogueResponse(
     ETag: object.etag,
     'Cache-Control': CATALOGUE_CACHE_CONTROL,
     'Access-Control-Allow-Origin': deps.corsOrigin,
+    'Access-Control-Expose-Headers': 'Age, ETag',
     Vary: 'Accept-Encoding',
   };
   if (object.contentEncoding) headers['Content-Encoding'] = object.contentEncoding;
@@ -187,9 +224,12 @@ async function publicCatalogueResponse(
   headers['Content-Type'] = CONTENT_TYPES[kind];
   headers['Content-Length'] = String(object.size);
   headers['X-Content-Type-Options'] = 'nosniff';
+  const init: ResponseInit = object.contentEncoding
+    ? { status: 200, headers, encodeBody: 'manual' }
+    : { status: 200, headers };
   if (isHead) {
     await object.body.cancel();
-    return new Response(null, { status: 200, headers });
+    return new Response(null, init);
   }
-  return new Response(object.body, { status: 200, headers });
+  return new Response(object.body, init);
 }

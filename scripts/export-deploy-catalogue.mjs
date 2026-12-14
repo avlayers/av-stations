@@ -119,12 +119,19 @@ function writePrivate(path, content) {
   renameSync(temporary, path);
 }
 
-function putObject({ bucket, key, file, contentType, mode }) {
-  const result = wrangler([
+export function putObjectArgs({ bucket, key, file, contentType, contentEncoding, mode }) {
+  const args = [
     'r2', 'object', 'put', `${bucket}/${key}`,
-    '--file', file, '--content-type', contentType, mode === 'remote' ? '--remote' : '--local',
-  ]);
-  if (result.status !== 0) throw new Error(`wrangler r2 object put failed for ${bucket}/${key}`);
+    '--file', file, '--content-type', contentType,
+  ];
+  if (contentEncoding) args.push('--content-encoding', contentEncoding);
+  args.push(mode === 'remote' ? '--remote' : '--local');
+  return args;
+}
+
+function putObject(options) {
+  const result = wrangler(putObjectArgs(options));
+  if (result.status !== 0) throw new Error(`wrangler r2 object put failed for ${options.bucket}/${options.key}`);
 }
 
 export function exportDeployCatalogue({
@@ -146,7 +153,14 @@ export function exportDeployCatalogue({
   if (mode) {
     for (const artifact of written) {
       log(`Uploading ${target.bucket}/${artifact.key} (${mode})`);
-      putObject({ bucket: target.bucket, key: artifact.key, file: artifact.file, contentType: artifact.contentType, mode });
+      putObject({
+        bucket: target.bucket,
+        key: artifact.key,
+        file: artifact.file,
+        contentType: artifact.contentType,
+        contentEncoding: artifact.contentEncoding,
+        mode,
+      });
     }
   }
   return { ...built, artifacts: written, target };

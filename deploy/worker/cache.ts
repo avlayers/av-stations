@@ -34,7 +34,10 @@ export async function cachedResponse(
       headers.set('X-Station-Cache-Ttl', String(Math.max(0, Math.floor((expiresAt - now) / 1000))));
     }
     for (const name of [STORED_AT, EXPIRES_AT, CACHE_CONTROL]) headers.delete(name);
-    return new Response(response.body, { status: response.status, headers });
+    const init: ResponseInit = headers.has('Content-Encoding')
+      ? { status: response.status, headers, encodeBody: 'manual' }
+      : { status: response.status, headers };
+    return new Response(response.body, init);
   } catch {
     if (match) void match.then(late => { void late?.body?.cancel(); }, () => {});
     return null;
@@ -68,7 +71,10 @@ export async function cacheResponse(
       },
       cancel: reason => reader.cancel(reason),
     }) : null;
-    await withDeadline(cache.put(key, new Response(body, { headers })), timeoutMs, 'Edge cache timed out');
+    const init: ResponseInit = headers.has('Content-Encoding')
+      ? { headers, encodeBody: 'manual' }
+      : { headers };
+    await withDeadline(cache.put(key, new Response(body, init)), timeoutMs, 'Edge cache timed out');
   } catch {
     void reader?.cancel().catch(() => {});
     // A failed cache fill must not discard a successful source response.
@@ -87,7 +93,10 @@ export function conditionalResponse(response: Response, request: Request): Respo
   }
   if (request.method === 'HEAD') {
     void response.body?.cancel();
-    return new Response(null, { status: response.status, headers: response.headers });
+    const init: ResponseInit = response.headers.has('Content-Encoding')
+      ? { status: response.status, headers: response.headers, encodeBody: 'manual' }
+      : { status: response.status, headers: response.headers };
+    return new Response(null, init);
   }
   return response;
 }

@@ -287,3 +287,57 @@ test('a filtered live GeoJSON query returns the lean set, not the full catalogue
   assert.equal(body.type, 'FeatureCollection');
   assert.deepEqual(body.features.map(feature => feature.properties.uid), ['awc:TEST']);
 });
+
+test('GeoJSON feed emits single-valued CORS and Cache-Control headers, and all routes set nosniff and OPTIONS max-age', async () => {
+  const handler = createStationsApiHandler({
+    catalogue: catalogue([
+      station('1652', { uid: 'holfuy:1652', vendor: 'holfuy', nativeId: '1652', country: 'US' }),
+    ]),
+    basePath: '/api/stations',
+    corsOrigin: '*',
+    environment: {
+      fetch: async () => new Response('offline', { status: 502 }),
+      cache: memoryCache(),
+      logger: () => {},
+    },
+  });
+
+  const geojson = await handler(request('feed?ids=holfuy:1652&format=geojson'));
+  assert.equal(geojson.status, 200);
+  assert.equal(geojson.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(geojson.headers.get('Cache-Control'), 'no-store');
+  assert.equal(geojson.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal((await geojson.json()).type, 'FeatureCollection');
+
+  const jsonFeed = await handler(request('feed?ids=holfuy:1652'));
+  assert.equal(jsonFeed.status, 200);
+  assert.equal(jsonFeed.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(jsonFeed.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(jsonFeed.headers.get('Cache-Control'), 'no-store');
+
+  const preflight = await handler(new Request('https://stations.test/api/stations/feed', { method: 'OPTIONS' }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(preflight.headers.get('Access-Control-Max-Age'), '86400');
+  assert.equal(preflight.headers.get('X-Content-Type-Options'), 'nosniff');
+});
+
+test('catalogue loader rejection returns 503 JSON with CORS, no-store and nosniff headers', async () => {
+  const handler = createStationsApiHandler({
+    catalogue: async () => { throw new Error('R2 cold-start timeout'); },
+    basePath: '/api/stations',
+    corsOrigin: 'https://windy.example',
+  });
+  const response = await handler(request('feed?ids=holfuy:1652'));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://windy.example');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.deepEqual(await response.json(), { error: 'catalogue unavailable' });
+
+  const head = await handler(new Request('https://stations.test/api/stations/feed?ids=holfuy:1652', { method: 'HEAD' }));
+  assert.equal(head.status, 503);
+  assert.equal(head.headers.get('Access-Control-Allow-Origin'), 'https://windy.example');
+  assert.equal(head.headers.get('Cache-Control'), 'no-store');
+  assert.equal(await head.text(), '');
+});

@@ -104,20 +104,29 @@ function parseStrictCsvFilter<T extends string>(
 
 const utf8Encoder = new TextEncoder();
 
+function buildResponseHeaders(corsOrigin: string, extraHeaders?: HeadersInit): Headers {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'public, max-age=60',
+    'Access-Control-Allow-Origin': corsOrigin,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (extraHeaders) {
+    for (const [key, value] of new Headers(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
+  return headers;
+}
+
 function rawBytesResponse(
   bytes: Uint8Array,
   status: number,
   corsOrigin: string,
   isHead: boolean,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders?: HeadersInit,
 ): Response {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'public, max-age=60',
-    'Access-Control-Allow-Origin': corsOrigin,
-    'X-Content-Type-Options': 'nosniff',
-    ...extraHeaders,
-  };
+  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
   return new Response(isHead ? null : (bytes as unknown as BodyInit), { status, headers });
 }
 
@@ -126,15 +135,9 @@ function rawJsonResponse(
   status: number,
   corsOrigin: string,
   isHead: boolean,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders?: HeadersInit,
 ): Response {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'public, max-age=60',
-    'Access-Control-Allow-Origin': corsOrigin,
-    'X-Content-Type-Options': 'nosniff',
-    ...extraHeaders,
-  };
+  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
   return new Response(isHead ? null : jsonText, { status, headers });
 }
 
@@ -143,7 +146,7 @@ function jsonResponse(
   status: number,
   corsOrigin: string,
   isHead: boolean,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders?: HeadersInit,
 ): Response {
   return rawJsonResponse(JSON.stringify(body), status, corsOrigin, isHead, extraHeaders);
 }
@@ -275,6 +278,8 @@ export function createStationsApiHandler(
           'Access-Control-Allow-Origin': corsOrigin,
           'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
           'Access-Control-Allow-Headers': 'If-None-Match, Content-Type',
+          'Access-Control-Max-Age': '86400',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
@@ -306,8 +311,19 @@ export function createStationsApiHandler(
       return jsonResponse({ error: 'not found' }, 404, corsOrigin, isHead);
     }
 
-    const catalogueDoc =
-      typeof options.catalogue === 'function' ? await options.catalogue(context) : options.catalogue;
+    let catalogueDoc: StationCatalogueDocument;
+    try {
+      catalogueDoc =
+        typeof options.catalogue === 'function' ? await options.catalogue(context) : options.catalogue;
+    } catch {
+      return jsonResponse(
+        { error: 'catalogue unavailable' },
+        503,
+        corsOrigin,
+        isHead,
+        { 'Cache-Control': 'no-store' },
+      );
+    }
 
     // `profile` is not a filter: an unknown value fails closed rather than
     // silently returning the full public catalogue.
@@ -369,6 +385,7 @@ export function createStationsApiHandler(
             ETag: routeEtag,
             'Cache-Control': 'public, max-age=300',
             'Access-Control-Allow-Origin': corsOrigin,
+            'X-Content-Type-Options': 'nosniff',
           },
         });
       }
@@ -625,6 +642,7 @@ export function createStationsApiHandler(
       { stations: stationConfigs, primaryStationId: capped[0]?.uid },
       () => delegate(new Request(url, { method: request.method, headers, signal: request.signal })),
     );
+    response.headers.set('X-Content-Type-Options', 'nosniff');
     if (tracked) {
       const complete = results.length === capped.length && results.length > 0;
       const state = !complete ? 'miss'
@@ -651,6 +669,7 @@ export function createStationsApiHandler(
     if (!feed) return jsonResponse({ error: 'invalid upstream feed' }, 502, corsOrigin, false);
     const responseHeaders = new Headers(response.headers);
     responseHeaders.delete('ETag');
-    return jsonResponse(feedToGeoJson(feed, byUid), 200, corsOrigin, false, Object.fromEntries(responseHeaders));
+    responseHeaders.delete('Content-Length');
+    return jsonResponse(feedToGeoJson(feed, byUid), 200, corsOrigin, false, responseHeaders);
   };
 }
