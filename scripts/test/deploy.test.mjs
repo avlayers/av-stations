@@ -658,6 +658,8 @@ test('simulated upload failure after 1, 2, or 3 R2 putObject calls leaves Worker
     log: () => {},
   });
   assert.equal(pub1.manifest.previous, null);
+  assert.equal(pub1.manifest.mapDirectoryRevision, built1.mapDirectoryRevision);
+  assert.equal(pub1.manifest.mapDirectoryAllRevision, built1.mapDirectoryAllRevision);
 
   let nowMs = 0;
   const workerCatalogue = createRevisionedCatalogue({
@@ -667,6 +669,9 @@ test('simulated upload failure after 1, 2, or 3 R2 putObject calls leaves Worker
     now: () => nowMs,
   });
   assert.equal((await workerCatalogue.loadHydrated()).generatedAt, '2026-10-27T08:00:00.000Z');
+  const mapDir1 = await workerCatalogue.getPublicObject('mapDirectory', null);
+  assert.equal(mapDir1.customMetadata?.catalogueRevision, built1.mapDirectoryRevision);
+  await mapDir1.body?.cancel();
   const live1 = await workerCatalogue.getPublicObject('live', null);
   assert.equal(
     JSON.parse(gunzipSync(Buffer.from(await new Response(live1.body).arrayBuffer())).toString('utf8')).generatedAt,

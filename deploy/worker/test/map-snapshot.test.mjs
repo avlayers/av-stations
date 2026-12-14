@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   CATALOGUE_SCHEMA_VERSION,
   assertMapSnapshotMatchesDirectory,
   decodeMapDirectory,
   decodeMapSnapshot,
 } from '@stations/contracts';
-import { INITIAL_SEED_STATIONS, memoryCache } from '@stations/providers';
-import { getPublicCatalogueObject, mapSnapshotKey } from '../catalogue.ts';
+import {
+  INITIAL_SEED_STATIONS,
+  buildMapDirectoryForCatalogue,
+  memoryCache,
+} from '@stations/providers';
+import {
+  catalogueManifestKey,
+  createRevisionedCatalogue,
+  getPublicCatalogueObject,
+  mapSnapshotKey,
+  revisionCatalogueKeys,
+} from '../catalogue.ts';
 import { createWorkerRouter } from '../router.ts';
 import { publishScheduledMapSnapshots } from '../snapshot.ts';
 
@@ -219,11 +229,19 @@ test('publishScheduledMapSnapshots writes pre-gzipped default and all snapshots 
   const preflight = await router(
     new Request('https://stations.windmark.app/api/stations/map-snapshot.bin', {
       method: 'OPTIONS',
-      headers: { Origin: ORIGIN },
+      headers: {
+        Origin: ORIGIN,
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'cache-control',
+      },
     }),
   );
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  assert.equal(
+    preflight.headers.get('Access-Control-Allow-Headers'),
+    'Cache-Control, Pragma, If-None-Match',
+  );
 
   // Zero upstream fetches occurred during client requests!
   assert.equal(upstreamCalls, callsAfterCron);
@@ -382,4 +400,118 @@ test('map-directory.bin honors Cache-Control: no-cache and ?rev=<hex> to bypass 
     }),
   );
   assert.equal(badRev.status, 400);
+});
+
+test('prebuilt R2 map-directory.bin emits manifest revision, force-revalidates on rollover before 300s, and refuses ?rev= cache poisoning', async () => {
+  const store = fakeR2Store();
+  const prefix = 'catalogue/stations';
+  let nowMs = Date.parse('2026-10-27T12:00:00Z');
+
+  async function publishCatalogueRevision(doc, revisionId) {
+    const keys = revisionCatalogueKeys(prefix, revisionId);
+    const dirDefault = buildMapDirectoryForCatalogue(doc, 'default');
+    const dirAll = buildMapDirectoryForCatalogue(doc, 'all');
+    // Put pre-gzipped binary directories WITHOUT customMetadata to prove manifest carries the revision
+    await store.put(keys.hydrated, JSON.stringify(doc));
+    await store.put(keys.json, JSON.stringify(doc));
+    await store.put(keys.geojson, '{"type":"FeatureCollection","features":[]}');
+    await store.put(keys.live, gzipSync(Buffer.from(JSON.stringify(doc))));
+    await store.put(keys.mapDirectory, gzipSync(Buffer.from(dirDefault.bytes)));
+    await store.put(keys.mapDirectoryAll, gzipSync(Buffer.from(dirAll.bytes)));
+    await store.put(
+      catalogueManifestKey(prefix),
+      JSON.stringify({
+        schemaVersion: 1,
+        revisionId,
+        generatedAt: doc.generatedAt,
+        publishedAt: new Date(nowMs).toISOString(),
+        keys,
+        mapDirectoryRevision: dirDefault.catalogueRevisionHex,
+        mapDirectoryAllRevision: dirAll.catalogueRevisionHex,
+      }),
+    );
+    return { dirDefault, dirAll };
+  }
+
+  const docV1 = hydratedDocument();
+  const v1 = await publishCatalogueRevision(docV1, 'rev-1');
+
+  const catalogue = createRevisionedCatalogue({
+    store,
+    prefix,
+    revalidateMs: 300_000,
+    now: () => nowMs,
+  });
+
+  const cacheEntries = new Map();
+  const cache = {
+    async match(key) { return cacheEntries.get(key.url)?.clone(); },
+    async put(key, response) {
+      cacheEntries.set(key.url, new Response(await response.arrayBuffer(), { headers: response.headers }));
+    },
+  };
+
+  const router = createWorkerRouter({
+    loadHydrated: context => catalogue.loadHydrated(context),
+    getPublicObject: (kind, ifNoneMatch, options) => catalogue.getPublicObject(kind, ifNoneMatch, options),
+    assetsFetch: async () => new Response('asset'),
+    credentials: {},
+    corsOrigin: ORIGIN,
+    responseCache: cache,
+    catalogueCacheSeconds: 300,
+    environment: {
+      fetch: async () => new Response('', { status: 200 }),
+      cache: memoryCache(),
+      now: () => new Date(nowMs),
+      logger: () => {},
+    },
+  });
+
+  // 1. Cold fetch primes isolate's v1 manifest and edge cache; X-Station-Catalogue-Revision comes from manifest
+  const resV1 = await router(
+    new Request('https://stations.windmark.app/api/stations/map-directory.bin', {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(resV1.status, 200);
+  assert.equal(resV1.headers.get('X-Station-Catalogue-Revision'), v1.dirDefault.catalogueRevisionHex);
+
+  // 2. Roll over R2 manifest to v2 only 10 seconds later (well within 300s revalidateMs!)
+  nowMs += 10_000;
+  const docV2 = { ...docV1, generatedAt: '2026-11-03T00:00:00.000Z' };
+  const v2 = await publishCatalogueRevision(docV2, 'rev-2');
+
+  // 3. Client requesting ?rev=<v2Rev> forces manifest revalidation immediately and gets v2
+  const resV2 = await router(
+    new Request(`https://stations.windmark.app/api/stations/map-directory.bin?rev=${v2.dirDefault.catalogueRevisionHex}`, {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(resV2.status, 200);
+  assert.equal(resV2.headers.get('X-Station-Catalogue-Revision'), v2.dirDefault.catalogueRevisionHex);
+  const decodedV2 = decodeMapDirectory(new Uint8Array(await resV2.arrayBuffer()));
+  assert.equal(decodedV2.catalogueRevisionHex, v2.dirDefault.catalogueRevisionHex);
+
+  // 4. Second ?rev=<v2Rev> request hits edge cache cleanly (Age header present)
+  nowMs += 5_000;
+  const resV2Hit = await router(
+    new Request(`https://stations.windmark.app/api/stations/map-directory.bin?rev=${v2.dirDefault.catalogueRevisionHex}`, {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(resV2Hit.status, 200);
+  assert.equal(resV2Hit.headers.get('Age'), '5');
+  assert.equal(resV2Hit.headers.get('X-Station-Catalogue-Revision'), v2.dirDefault.catalogueRevisionHex);
+
+  // 5. Bogus 64-hex ?rev= must NOT be stored under its ?rev= cache key (no cache poisoning/churn)
+  const bogusRev = 'f'.repeat(64);
+  const cacheSizeBeforeBogus = cacheEntries.size;
+  const resBogus = await router(
+    new Request(`https://stations.windmark.app/api/stations/map-directory.bin?rev=${bogusRev}`, {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(resBogus.status, 200);
+  assert.equal(resBogus.headers.get('X-Station-Catalogue-Revision'), v2.dirDefault.catalogueRevisionHex);
+  assert.equal(cacheEntries.size, cacheSizeBeforeBogus, 'non-matching ?rev= response must not be cached under bogus key');
 });

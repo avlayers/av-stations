@@ -333,7 +333,13 @@ export function publishRevisionedArtifacts({
       const existing = parseCatalogueManifest(existingManifestBytes.toString('utf8'));
       previous =
         existing.revisionId !== revisionId
-          ? { revisionId: existing.revisionId, generatedAt: existing.generatedAt, keys: existing.keys }
+          ? {
+              revisionId: existing.revisionId,
+              generatedAt: existing.generatedAt,
+              keys: existing.keys,
+              ...(existing.mapDirectoryRevision ? { mapDirectoryRevision: existing.mapDirectoryRevision } : {}),
+              ...(existing.mapDirectoryAllRevision ? { mapDirectoryAllRevision: existing.mapDirectoryAllRevision } : {}),
+            }
           : (existing.previous ?? null);
     } catch {
       previous = null;
@@ -367,6 +373,8 @@ export function publishRevisionedArtifacts({
     generatedAt: built.generatedAt,
     publishedAt: now().toISOString(),
     keys: revKeys,
+    ...(built.mapDirectoryRevision ? { mapDirectoryRevision: built.mapDirectoryRevision } : {}),
+    ...(built.mapDirectoryAllRevision ? { mapDirectoryAllRevision: built.mapDirectoryAllRevision } : {}),
     previous,
   };
   const manifestFile = resolve(outDir, 'stations.manifest.json');

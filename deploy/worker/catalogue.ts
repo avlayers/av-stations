@@ -63,6 +63,8 @@ export interface CatalogueRevisionPointer {
   readonly revisionId: string;
   readonly generatedAt: string;
   readonly keys: CatalogueRevisionKeys;
+  readonly mapDirectoryRevision?: string;
+  readonly mapDirectoryAllRevision?: string;
 }
 
 export interface CatalogueManifest extends CatalogueRevisionPointer {
@@ -160,6 +162,8 @@ export interface HydratedCatalogueLoaderOptions {
 /** The request owns background work; a cached loader never retains its context. */
 export interface BackgroundTasks {
   readonly waitUntil?: (task: Promise<unknown>) => void;
+  /** When true, bypasses the in-memory revalidation interval and checks R2 immediately. */
+  readonly forceRevalidate?: boolean;
 }
 
 interface LoadedCatalogue {
@@ -255,6 +259,8 @@ export interface RevisionedCatalogueOptions {
 
 interface LoadedManifestKeys {
   readonly keys: CatalogueRevisionKeys;
+  readonly mapDirectoryRevision?: string;
+  readonly mapDirectoryAllRevision?: string;
   readonly etag: string | null;
   readonly checkedAt: number;
 }
@@ -274,7 +280,7 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
   const manifestKey = catalogueManifestKey(options.prefix);
   const legacyKeys: CatalogueRevisionKeys = catalogueKeys(options.prefix);
   let loaded: LoadedManifestKeys | null = null;
-  let pending: Promise<CatalogueRevisionKeys> | null = null;
+  let pending: Promise<LoadedManifestKeys> | null = null;
   let generation = 0;
   let appliedGeneration = 0;
 
@@ -299,17 +305,23 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
       return { keys: legacyKeys, etag: null, checkedAt: now() };
     }
     const manifest = parseCatalogueManifest(await object.text());
-    return { keys: manifest.keys, etag: object.httpEtag, checkedAt: now() };
+    return {
+      keys: manifest.keys,
+      ...(manifest.mapDirectoryRevision ? { mapDirectoryRevision: manifest.mapDirectoryRevision } : {}),
+      ...(manifest.mapDirectoryAllRevision ? { mapDirectoryAllRevision: manifest.mapDirectoryAllRevision } : {}),
+      etag: object.httpEtag,
+      checkedAt: now(),
+    };
   }
 
-  function beginKeys(): Promise<CatalogueRevisionKeys> {
+  function beginKeys(): Promise<LoadedManifestKeys> {
     const myGeneration = ++generation;
     const raw = refreshKeys().then(next => {
       if (myGeneration > appliedGeneration) {
         appliedGeneration = myGeneration;
         loaded = next;
       }
-      return loaded ? loaded.keys : next.keys;
+      return loaded ?? next;
     });
     raw.catch(() => {});
     const run = withDeadline(raw, timeoutMs, 'Catalogue manifest refresh timed out').catch((error: unknown) => {
@@ -318,7 +330,7 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
       if (!isTimeout && myGeneration > appliedGeneration) {
         loaded = { ...loaded, checkedAt: now() };
       }
-      return loaded.keys;
+      return loaded;
     });
     const tracked = run.finally(() => {
       if (pending === tracked) pending = null;
@@ -327,14 +339,20 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
     return tracked;
   }
 
-  function resolveKeys(context: BackgroundTasks = {}): Promise<CatalogueRevisionKeys> {
-    if (loaded && now() - loaded.checkedAt < revalidateMs) return Promise.resolve(loaded.keys);
+  function resolveState(context: BackgroundTasks = {}): Promise<LoadedManifestKeys> {
+    if (!context.forceRevalidate && loaded && now() - loaded.checkedAt < revalidateMs) {
+      return Promise.resolve(loaded);
+    }
     const current = pending ?? beginKeys();
-    if (context.waitUntil) {
+    if (!context.forceRevalidate && context.waitUntil) {
       context.waitUntil(current);
-      if (loaded) return Promise.resolve(loaded.keys);
+      if (loaded) return Promise.resolve(loaded);
     }
     return current;
+  }
+
+  function resolveKeys(context: BackgroundTasks = {}): Promise<CatalogueRevisionKeys> {
+    return resolveState(context).then(state => state.keys);
   }
 
   const loadHydrated = createHydratedCatalogueLoader({
@@ -350,10 +368,27 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
     ifNoneMatch: string | null,
     context?: BackgroundTasks,
   ): Promise<PublicCatalogueObject | null> {
-    const keys = await resolveKeys(context);
-    const key = keys[kind];
+    const state = await resolveState(context);
+    const key = state.keys[kind];
     if (!key) return null;
-    return getPublicCatalogueObject(options.store, key, ifNoneMatch);
+    const object = await getPublicCatalogueObject(options.store, key, ifNoneMatch);
+    if (!object) return null;
+    const manifestRevision =
+      kind === 'mapDirectory'
+        ? state.mapDirectoryRevision
+        : kind === 'mapDirectoryAll'
+          ? state.mapDirectoryAllRevision
+          : undefined;
+    if (manifestRevision && !object.customMetadata?.catalogueRevision) {
+      return {
+        ...object,
+        customMetadata: {
+          ...object.customMetadata,
+          catalogueRevision: manifestRevision,
+        },
+      };
+    }
+    return object;
   }
 
   return { resolveKeys, loadHydrated, getPublicObject };
@@ -386,6 +421,14 @@ export function parseCatalogueManifest(text: string): CatalogueManifest {
       (typeof keys[optionalField] !== 'string' || !keys[optionalField])
     ) {
       throw new Error(`Catalogue manifest has invalid key "${optionalField}"`);
+    }
+  }
+  for (const revisionField of ['mapDirectoryRevision', 'mapDirectoryAllRevision'] as const) {
+    if (
+      obj[revisionField] !== undefined &&
+      (typeof obj[revisionField] !== 'string' || !/^[0-9a-f]{64}$/i.test(obj[revisionField]))
+    ) {
+      throw new Error(`Catalogue manifest has invalid "${revisionField}"`);
     }
   }
   return parsed as CatalogueManifest;

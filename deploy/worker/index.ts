@@ -76,7 +76,7 @@ function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
   const catalogue = catalogueFor(env);
   router = createWorkerRouter({
     loadHydrated: context => catalogue.loadHydrated(context),
-    getPublicObject: (kind, ifNoneMatch) => catalogue.getPublicObject(kind, ifNoneMatch),
+    getPublicObject: (kind, ifNoneMatch, options) => catalogue.getPublicObject(kind, ifNoneMatch, options),
     getMapSnapshot: (scope, ifNoneMatch) =>
       getPublicCatalogueObject(env.CATALOGUE, mapSnapshotKey(env.CATALOGUE_PREFIX, scope), ifNoneMatch),
     assetsFetch: request => env.ASSETS.fetch(request),

@@ -32,6 +32,7 @@ export interface WorkerRouterDeps {
   readonly getPublicObject: (
     kind: PublicCatalogueKind,
     ifNoneMatch: string | null,
+    options?: { readonly forceRevalidate?: boolean },
   ) => Promise<PublicCatalogueObject | null>;
   readonly getMapSnapshot?: (
     scope: MapSnapshotScope,
@@ -215,8 +216,17 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
           reloadRequested ? null : request.headers.get('If-None-Match'),
           isHead,
           context,
+          { forceRevalidate: reloadRequested, expectedRevision: revParam },
         );
-        if (!isHead && response.status === 200) {
+        const returnedRevision = response.headers.get('X-Station-Catalogue-Revision');
+        // Only cache under `?rev=<hex>` when the returned directory actually
+        // matches `revParam`, preventing stale-directory poisoning during rollover
+        // and arbitrary `?rev=` cache churn.
+        const canCache =
+          !isHead &&
+          response.status === 200 &&
+          (!revParam || returnedRevision === revParam);
+        if (canCache) {
           await store(key, response, catalogueSeconds, context);
         }
         return negotiateEncoding(response, request);
@@ -503,6 +513,7 @@ function isCacheReloadRequest(request: Request): boolean {
 function corsPreflightResponse(corsPolicy: CorsPolicy, requestOrigin: string | null): Response {
   const headers = new Headers({
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Cache-Control, Pragma, If-None-Match',
     'Access-Control-Max-Age': '86400',
   });
   applyCorsHeaders(headers, corsPolicy, requestOrigin);
@@ -568,9 +579,23 @@ async function mapDirectoryResponse(
   ifNoneMatch: string | null,
   isHead: boolean,
   context: StationRequestContext,
+  options: { readonly forceRevalidate?: boolean; readonly expectedRevision?: string | null } = {},
 ): Promise<Response> {
   const kind: PublicCatalogueKind = mapScope === 'all' ? 'mapDirectoryAll' : 'mapDirectory';
-  const object = await deps.getPublicObject(kind, ifNoneMatch);
+  let object = await deps.getPublicObject(
+    kind,
+    ifNoneMatch,
+    options.forceRevalidate ? { forceRevalidate: true } : undefined,
+  );
+  if (
+    object &&
+    options.expectedRevision &&
+    !options.forceRevalidate &&
+    object.customMetadata?.catalogueRevision !== options.expectedRevision
+  ) {
+    if (object.body) await object.body.cancel();
+    object = await deps.getPublicObject(kind, null, { forceRevalidate: true });
+  }
   if (object) {
     return binaryObjectResponse(object, MAP_DIRECTORY_CACHE_CONTROL, corsPolicy, requestOrigin, isHead);
   }
