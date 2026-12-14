@@ -216,3 +216,12 @@ test('rejects observations timestamped more than 120s ahead of servedAt (+6h, +2
     assert.equal(observationAgeMs(bogus, 10_000), Infinity, `+${futureMs}ms observation must be rejected`);
   }
 });
+
+test('loadNearbyWind preserves full station name and exposes shortName from catalogue', async () => {
+  const entry = { ...candidate(1), name: 'Hatis 300 Launch', shortName: 'Hatis' };
+  const { client } = fixtureClient([entry], () => Response.json(feedDocument([station(entry, 'ok')])));
+  const result = await loadNearbyWind(client, query);
+  assert.equal(result.observations.length, 1);
+  assert.equal(result.observations[0].station.name, 'Hatis 300 Launch');
+  assert.equal(result.observations[0].shortName, 'Hatis');
+});

@@ -10,15 +10,16 @@
  *
  * State regions are processed in parallel chunks, then uniquified globally.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SHORT_NAME_MAX_LENGTH, parseStationOverrides } from '@stations/contracts';
 import { REGIONS, coversPoint } from '@stations/geography';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-/** Sentinel: every station with country === 'US' (chunked by state region). */
-const ALL_US = 'US';
+/** Supported country-level targets for batch shortName generation. */
+const COUNTRY_TARGETS = new Set(['US', 'CA', 'MX']);
+const DEFAULT_TARGET_COUNTRIES = ['US', 'CA', 'MX'];
 
 const ABBREVIATIONS = [
   [/\bNational Seashore\b/gi, 'NS'],
@@ -37,6 +38,16 @@ const ABBREVIATIONS = [
   [/\bResearch\b/gi, 'Res'],
   [/\bCent(?:er|re)s?\b/gi, 'Ctr'],
   [/\bStation\b/gi, 'Stn'],
+  [/\bAeropuerto\b/gi, 'Apt'],
+  [/\bA[eé]roport\b/gi, 'Apt'],
+  [/\bInternacional\b/gi, 'Intl'],
+  [/\bNacional\b/gi, 'Natl'],
+  [/\bEstaci[oó]n\b/gi, 'Stn'],
+  [/\bRivi[eè]re\b/gi, 'Riv'],
+  [/\bLac\b/gi, 'Lk'],
+  [/\bMont(?:agne)?\b/gi, 'Mt'],
+  [/\bCerro\b/gi, 'Cro'],
+  [/\bSainte?\b/gi, 'St'],
   [/\bAirport\b/gi, 'Apt'],
   [/\bHeliport\b/gi, 'Heli'],
   [/\bAirfield\b/gi, 'Fld'],
@@ -179,7 +190,11 @@ function callsignOnlyLabel(name) {
 }
 
 export function stripNoise(name) {
-  let n = name.trim().replace(/\s+/g, ' ');
+  let n = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .trim()
+    .replace(/\s+/g, ' ');
   n = stripCallsign(n);
   n = n.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(AGENCY_PREFIX, '');
@@ -201,9 +216,9 @@ export function stripNoise(name) {
     /\s+(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY)\s+US(?:\s+[A-Z]+)?.*$/i,
     '',
   );
-  n = n.replace(/,\s*[A-Z]{2},\s*US$/i, '');
+  n = n.replace(/,\s*[A-Z]{2},\s*(?:US|CA|MX)$/i, '');
   n = n.replace(/,\s*[A-Z]{2}$/i, '');
-  n = n.replace(/,\s*US$/i, '');
+  n = n.replace(/,\s*(?:US|CA|MX|Canada|Mexico)$/i, '');
   // "Gruver TX 8.25SW" / "Stinnett TX 1.75ESE"
   n = n.replace(
     /\s+(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|IA|ID|IL|IN|KS|KY|LA|MA|MD|ME|MI|MN|MO|MS|MT|NC|ND|NE|NH|NJ|NM|NV|NY|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VA|VT|WA|WI|WV|WY)\s+\d+(?:\.\d+)?\s*[NSEW]{1,3}$/i,
@@ -215,6 +230,8 @@ export function stripNoise(name) {
   // Trailing pole/sensor numbers: "Pole 15"
   n = n.replace(/\s+(?:Nb|Sb|Eb|Wb)?\s*Pole\s+\d+$/i, '');
   // Trailing network noise: "CDF RAWS", "AG MESONET"
+  // Trailing ECCC/meteorological network suffixes: "BRANDON RCS", "GIMLI CLIMATE", "DOAKTOWN AUTO RCS", "FREDERICTON CDA CS"
+  n = n.replace(/\s+(?:AUTO\s+)?(?:CDA\s+CS|AUTO\s+RCS|RCS|CLIMATE|AWOS|LWIS|SWOB|CDA|CS|AUT)$/i, '');
   n = n.replace(/\s+(?:CDF\s+)?RAWS$/i, '');
   n = n.replace(/\s+(?:AG\s+)?MESONET$/i, '');
   n = n.replace(/\s+PORTABLE(?:\s+#?\d+)?$/i, '');
@@ -313,7 +330,7 @@ function pickPlace(name) {
 }
 
 function isAirportish(name) {
-  return /\b(Airport|Heliport|Airfield|Aerodrome|AAF|AFB|Joint Base|Muni|Arpt|Intl|Rgnl|NAS|Naval Air Facility|Air Facility)\b/i.test(
+  return /\b(Airport|Aeropuerto|Aeroport|Heliport|Airfield|Aerodrome|AAF|AFB|Joint Base|Muni|Arpt|Intl|Internacional|Rgnl|NAS|Naval Air Facility|Air Facility)\b/i.test(
     name,
   );
 }
@@ -321,15 +338,16 @@ function isAirportish(name) {
 function cleanAirport(name) {
   let n = name.replace(/^Joint Base\s+/i, '');
   n = n.replace(
-    /\b(Municipal|Regional|International|Memorial|Executive|Army Airfield|Air Force Base|Washington|Authority|State)\b/gi,
+    /\b(Municipal|Regional|International|Internacional|Nacional|Memorial|Executive|Army Airfield|Air Force Base|Washington|Authority|State)\b/gi,
     '',
   );
   n = n.replace(
-    /\b(Airport|Heliport|Airfield|Aerodrome|AAF|AFB|Muni|Arpt|Intl|Rgnl|NAS|Cnty|Naval Academy|Trapnell Field|Naval Air Facility|Air Facility)\b/gi,
+    /\b(Airport|Aeropuerto|Aeroport|Heliport|Airfield|Aerodrome|AAF|AFB|Muni|Arpt|Intl|Rgnl|NAS|Cnty|Naval Academy|Trapnell Field|Naval Air Facility|Air Facility)\b/gi,
     '',
   );
   n = n.replace(/\b(?:County|Region)\b/gi, '');
   n = n.replace(/\s+/g, ' ').replace(/^[\s\-/ ,]+|[\s\-/ ,]+$/g, '');
+  n = n.replace(/^(?:de\s+la|de|del|du|d')\s+/i, '');
   if (n.includes('/')) n = n.split('/')[0].trim();
   if (n.includes(',')) n = n.split(',')[0].trim();
   if (n.includes('-') && !/^[A-Z]{1,2}-\d+/i.test(n)) {
@@ -375,6 +393,10 @@ export function fitLabel(label, { preferApt = false } = {}) {
   }
 
   while (words.join(' ').length > SHORT_NAME_MAX_LENGTH && words.length > 1) {
+    // Do not drop the main place word when the leading token is a 1-2 char article/prefix ("La Pocatiere", "El Penon").
+    if (words.length === 2 && words[0].length <= 2 && !trailingGeneric.test(words[1])) {
+      break;
+    }
     // Prefer dropping a trailing generic over the head place name; otherwise
     // keep the leading place token (Seven Fountains → keep Seven…).
     if (trailingGeneric.test(words[words.length - 1])) words = words.slice(0, -1);
@@ -487,49 +509,106 @@ function loadJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-function resolveTargetRegions(stations, regionsArg) {
-  if (regionsArg.length === 1 && regionsArg[0] === ALL_US) {
-    const found = new Set();
-    for (const station of stations) {
-      if (station.country === 'US' && station.region) found.add(station.region);
+function resolveSelection(stations, regionsArg) {
+  const countries = new Set();
+  const explicitRegions = new Set();
+  for (const token of regionsArg) {
+    if (token === 'ALL') {
+      for (const code of DEFAULT_TARGET_COUNTRIES) countries.add(code);
+    } else if (COUNTRY_TARGETS.has(token)) {
+      countries.add(token);
+    } else if (token) {
+      explicitRegions.add(token);
     }
-    return [...found].sort();
   }
-  return regionsArg;
-}
-
-function isUsStation(station, { includeUnscoped = false } = {}) {
-  if (station.country === 'US') return true;
-  // WU/CWOP/WeatherLink often ship with null country; include by US coverage.
-  if (!includeUnscoped) return false;
-  if (station.country != null && station.country !== 'US') return false;
-  return coversPoint(REGIONS.US.coverage, {
-    latitude: station.latitude,
-    longitude: station.longitude,
-  });
-}
-
-function chunkStationsByRegion(stations, regions, { includeUnscoped = false } = {}) {
-  const wanted = new Set(regions);
-  const chunks = new Map(regions.map((region) => [region, []]));
-  if (includeUnscoped) chunks.set('_', []);
+  const subRegions = new Set(explicitRegions);
   for (const station of stations) {
-    if (!isUsStation(station, { includeUnscoped })) continue;
-    if (!station.region) {
-      if (includeUnscoped) chunks.get('_').push(station);
-      continue;
+    if (station.country && countries.has(station.country) && station.region) {
+      subRegions.add(station.region);
     }
-    if (station.country === 'US' && !wanted.has(station.region)) continue;
-    // Unscoped-but-in-US-coverage stations may carry a region from another pass; keep them.
-    if (station.country == null && !wanted.has(station.region) && includeUnscoped) {
-      chunks.get('_').push(station);
-      continue;
-    }
-    if (!wanted.has(station.region)) continue;
-    if (!chunks.has(station.region)) chunks.set(station.region, []);
-    chunks.get(station.region).push(station);
   }
-  if ((chunks.get('_') ?? []).length === 0) chunks.delete('_');
+  return {
+    countries: [...countries].sort(),
+    explicitRegions: [...explicitRegions].sort(),
+    regions: [...subRegions].sort(),
+    includeUnscoped: countries.size > 0,
+  };
+}
+
+function stationMatchesSelection(
+  station,
+  { countries, explicitRegions = [], includeUnscoped },
+) {
+  const countrySet = new Set(countries);
+  const explicitRegionSet = new Set(explicitRegions);
+  if (station.country && countrySet.has(station.country)) {
+    return true;
+  }
+  if (
+    station.country &&
+    COUNTRY_TARGETS.has(station.country) &&
+    station.region &&
+    explicitRegionSet.has(station.region)
+  ) {
+    return true;
+  }
+  if (!includeUnscoped || station.country != null) {
+    return false;
+  }
+  // Countryless corridor stations or stations inside requested country coverage.
+  if (station.launchContext) return true;
+  for (const code of countrySet) {
+    const desc = REGIONS[code];
+    if (
+      desc &&
+      coversPoint(desc.coverage, {
+        latitude: station.latitude,
+        longitude: station.longitude,
+      })
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function chunkStationsByRegion(
+  stations,
+  regions,
+  { countries = [], explicitRegions, includeUnscoped = false } = {},
+) {
+  const selection =
+    countries.length > 0
+      ? {
+          countries,
+          explicitRegions: explicitRegions ?? [],
+          includeUnscoped,
+        }
+      : { countries: [], explicitRegions: explicitRegions ?? regions, includeUnscoped };
+  const chunks = new Map();
+  for (const station of stations) {
+    const matched =
+      countries.length > 0
+        ? stationMatchesSelection(station, selection)
+        : (station.country === 'US' && station.region && regions.includes(station.region)) ||
+          (includeUnscoped &&
+            station.country == null &&
+            (Boolean(station.launchContext) ||
+              coversPoint(REGIONS.US.coverage, {
+                latitude: station.latitude,
+                longitude: station.longitude,
+              })));
+    if (!matched) continue;
+    const chunkKey = station.region
+      ? `${station.country ?? '_'}:${station.region}`
+      : `${station.country ?? '_'}:_`;
+    let bucket = chunks.get(chunkKey);
+    if (!bucket) {
+      bucket = [];
+      chunks.set(chunkKey, bucket);
+    }
+    bucket.push(station);
+  }
   return chunks;
 }
 
@@ -540,7 +619,8 @@ export function generateRegionChunk(stations) {
     .sort((a, b) => a.uid.localeCompare(b.uid))
     .map((station) => ({
       uid: station.uid,
-      region: station.region,
+      country: station.country ?? null,
+      region: station.region ?? null,
       vendor: station.vendor,
       name: station.name,
       shortName: deriveShortName(station.name, station.nativeId),
@@ -551,9 +631,13 @@ export function generateRegionChunk(stations) {
 export async function generateShortNamesForRegions(
   stations,
   regions,
-  { concurrency = 8, includeUnscoped = false } = {},
+  { concurrency = 8, countries = [], explicitRegions, includeUnscoped = false } = {},
 ) {
-  const chunks = chunkStationsByRegion(stations, regions, { includeUnscoped });
+  const chunks = chunkStationsByRegion(stations, regions, {
+    countries,
+    explicitRegions,
+    includeUnscoped,
+  });
   const regionList = [...chunks.keys()];
   const results = [];
   for (let i = 0; i < regionList.length; i += concurrency) {
@@ -571,10 +655,18 @@ export async function generateShortNamesForRegions(
   return results;
 }
 
-function mergeOverrides(existing, generated) {
+/**
+ * Merges generated shortNames into existing overrides.
+ * By default (`overwrite: false`), manually curated `shortName` entries already
+ * present in `existing.stations` are preserved untouched.
+ */
+export function mergeOverrides(existing, generated, { overwrite = false } = {}) {
   const stations = { ...existing.stations };
   for (const entry of generated) {
     const prior = stations[entry.uid] ?? {};
+    if (!overwrite && prior.shortName) {
+      continue;
+    }
     stations[entry.uid] = { ...prior, shortName: entry.shortName };
   }
   return {
@@ -583,20 +675,68 @@ function mergeOverrides(existing, generated) {
   };
 }
 
+/**
+ * Generates uniquified shortNames for the selected countries/regions while
+ * protecting existing curated `shortName` overrides (unless `overwrite: true`).
+ */
+export async function generateShortNameOverrides(
+  stations,
+  existing,
+  { regions = DEFAULT_TARGET_COUNTRIES, overwrite = false, concurrency = 8 } = {},
+) {
+  const selection = resolveSelection(stations, regions);
+  const proposedAll = await generateShortNamesForRegions(stations, selection.regions, {
+    concurrency,
+    countries: selection.countries,
+    explicitRegions: selection.explicitRegions,
+    includeUnscoped: selection.includeUnscoped,
+  });
+
+  const existingStations = existing.stations ?? {};
+  const proposed = overwrite
+    ? proposedAll
+    : proposedAll.filter((row) => !existingStations[row.uid]?.shortName);
+
+  const targetUids = new Set(proposed.map((row) => row.uid));
+  const reserved = new Set(
+    Object.entries(existingStations)
+      .filter(([uid]) => !overwrite || !targetUids.has(uid))
+      .map(([, value]) => value.shortName)
+      .filter(Boolean),
+  );
+
+  const generated = uniquifyShortNames(proposed, reserved);
+  for (const entry of generated) {
+    if (entry.shortName.length < 1 || entry.shortName.length > SHORT_NAME_MAX_LENGTH) {
+      throw new Error(`Invalid shortName for ${entry.uid}: ${entry.shortName}`);
+    }
+  }
+
+  const merged = mergeOverrides(existing, generated, { overwrite });
+  return {
+    selection,
+    generated,
+    preservedCount: proposedAll.length - proposed.length,
+    merged,
+  };
+}
+
 function parseArgs(argv) {
   const args = {
-    regions: [ALL_US],
+    regions: [...DEFAULT_TARGET_COUNTRIES],
     catalogue: resolve(root, 'data/catalogue/stations.json'),
     overrides: resolve(root, 'data/overrides/stations.json'),
     samplesPath: resolve(root, '.cache/shortname-samples.json'),
     write: true,
     dryRun: false,
+    overwrite: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--regions') args.regions = argv[++i].split(',').map((v) => v.trim().toUpperCase());
     else if (arg === '--catalogue') args.catalogue = resolve(argv[++i]);
     else if (arg === '--overrides') args.overrides = resolve(argv[++i]);
+    else if (arg === '--overwrite') args.overwrite = true;
     else if (arg === '--dry-run') {
       args.dryRun = true;
       args.write = false;
@@ -640,9 +780,9 @@ function sampleReport(generated, { perRegion = 3, oddLimit = 40 } = {}) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log(`Usage: node scripts/generate-shortnames.mjs [--regions US|VA,MD,WV] [--dry-run]
-Generates ≤${SHORT_NAME_MAX_LENGTH}-char shortNames and merges into overrides.
-Default --regions US covers every US state/territory region in the catalogue.`);
+    console.log(`Usage: node scripts/generate-shortnames.mjs [--regions US,CA,MX|CA,MX|VA,MD,WV] [--overwrite] [--dry-run]
+Generates ≤${SHORT_NAME_MAX_LENGTH}-char shortNames and merges into overrides without overwriting curated entries unless --overwrite is passed.
+Default --regions US,CA,MX covers US, CA, MX, and countryless corridor stations.`);
     return;
   }
 
@@ -651,45 +791,34 @@ Default --regions US covers every US state/territory region in the catalogue.`);
   const existing = loadJson(args.overrides);
   parseStationOverrides(existing);
 
-  const allUs = args.regions.length === 1 && args.regions[0] === ALL_US;
-  const targetRegions = resolveTargetRegions(stations, args.regions);
-  const proposed = await generateShortNamesForRegions(stations, targetRegions, {
-    includeUnscoped: allUs,
-  });
-  const targetUids = new Set(proposed.map((row) => row.uid));
-
-  const reserved = new Set(
-    Object.entries(existing.stations)
-      .filter(([uid]) => !targetUids.has(uid))
-      .map(([, value]) => value.shortName)
-      .filter(Boolean),
+  const { selection, generated, preservedCount, merged } = await generateShortNameOverrides(
+    stations,
+    existing,
+    {
+      regions: args.regions,
+      overwrite: args.overwrite,
+    },
   );
-
-  const generated = uniquifyShortNames(proposed, reserved);
-
-  for (const entry of generated) {
-    if (entry.shortName.length < 1 || entry.shortName.length > SHORT_NAME_MAX_LENGTH) {
-      throw new Error(`Invalid shortName for ${entry.uid}: ${entry.shortName}`);
-    }
-  }
-
-  const merged = mergeOverrides(existing, generated);
   parseStationOverrides(merged);
 
   const report = {
-    regions: allUs ? [ALL_US, ...targetRegions] : targetRegions,
+    countries: selection.countries,
+    regions: selection.regions,
     generated: generated.length,
+    preserved: preservedCount,
     overridesTotal: Object.keys(merged.stations).length,
     ...sampleReport(generated),
   };
+  mkdirSync(dirname(args.samplesPath), { recursive: true });
   writeFileSync(args.samplesPath, `${JSON.stringify(report, null, 2)}\n`);
 
   console.log(
     JSON.stringify(
       {
-        regions: report.regions.slice(0, allUs ? 1 : undefined),
-        stateCount: targetRegions.length,
+        countries: report.countries,
+        regionCount: selection.regions.length,
         generated: report.generated,
+        preserved: report.preserved,
         overridesTotal: report.overridesTotal,
         numbered: report.numbered,
         oddCount: report.odd.length,
@@ -704,7 +833,7 @@ Default --regions US covers every US state/territory region in the catalogue.`);
 
   if (args.write) {
     writeFileSync(args.overrides, `${JSON.stringify(merged, null, 2)}\n`);
-    console.error(`Wrote ${generated.length} shortNames → ${args.overrides}`);
+    console.error(`Wrote ${generated.length} shortNames (preserved ${preservedCount}) → ${args.overrides}`);
   }
 }
 

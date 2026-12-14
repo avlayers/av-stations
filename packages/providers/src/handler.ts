@@ -29,10 +29,10 @@ import {
 } from '@stations/contracts';
 import {
   createSpatialIndex,
-  isRegionCode,
+  isCountryCode,
   parseBoundsParam,
   validPosition,
-  type RegionCode,
+  type CountryCode,
   type SpatialIndex,
 } from '@stations/geography';
 import { awcStationCacheKey } from './awc.ts';
@@ -471,9 +471,9 @@ export function createStationsApiHandler(
         return { error: 'invalid limit: expected positive integer' };
       }
 
-      const countries = parseStrictCsvFilter<RegionCode>(
+      const countries = parseStrictCsvFilter<CountryCode>(
         url.searchParams.get('country'),
-        isRegionCode,
+        isCountryCode,
       );
       if (countries === 'invalid') {
         return { error: 'invalid country filter' };
@@ -653,17 +653,13 @@ export function createStationsApiHandler(
     const configs = toStationConfigs(capped, options.credentials);
     const stationConfigs: StationConfigInput[] = tracked ? configs.map((rawConfig, i) => {
       const station = capped[i]!;
-      const feedStation =
-        station.shortName && station.shortName !== station.name
-          ? { ...station, name: station.shortName }
-          : station;
       const config =
         station.vendor === 'synoptic' &&
         options.synopticWithinMinutes !== undefined &&
         selectedSynoptic
-          ? customStationConfig(feedStation, ({ environment, historyHours, mode }) =>
+          ? customStationConfig(station, ({ environment, historyHours, mode }) =>
               loadSynopticStation(
-                { station: feedStation, token: selectedSynoptic.token },
+                { station, token: selectedSynoptic.token },
                 { environment, historyHours, mode, withinMinutes: synopticWithinMinutes },
               ),
             )
@@ -716,14 +712,14 @@ export function createStationsApiHandler(
               const sourceLabel =
                 station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
               return unavailableStation(
-                stationMetaFromCatalogue(feedStation, sourceLabel),
+                stationMetaFromCatalogue(station, sourceLabel),
                 preloaded.sharedFailure.reason,
               );
             } else if (preloaded.absentIds.has(normalizedId)) {
               const sourceLabel =
                 station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
               return unavailableStation(
-                stationMetaFromCatalogue(feedStation, sourceLabel),
+                stationMetaFromCatalogue(station, sourceLabel),
                 'contract_break',
               );
             }

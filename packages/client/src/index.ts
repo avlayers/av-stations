@@ -42,10 +42,12 @@ import {
 } from '@stations/contracts';
 import {
   createSpatialIndex,
+  distanceKm,
+  normalizeLongitude,
   type Bounds,
+  type CountryCode,
   type NearbyMatch,
   type Position,
-  type RegionCode,
 } from '@stations/geography';
 
 export {
@@ -77,7 +79,7 @@ export type {
 };
 
 export interface CatalogueQueryFilter {
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -122,7 +124,9 @@ function applyCatalogueFilter(
 ): CatalogueStation[] {
   if (!hasActiveFilter(filter)) return [...stations];
   const activeFilter = filter!;
-  const countrySet = activeFilter.countries?.length ? new Set(activeFilter.countries) : null;
+  const countrySet = activeFilter.countries?.length
+    ? new Set(activeFilter.countries.map(code => code.trim().toUpperCase()))
+    : null;
   const vendorSet = activeFilter.vendors?.length ? new Set(activeFilter.vendors) : null;
   const categorySet = activeFilter.categories?.length ? new Set(activeFilter.categories) : null;
   const placeSet = activeFilter.places?.length ? new Set(activeFilter.places) : null;
@@ -192,7 +196,29 @@ export function createCatalogueIndex(document: StationCatalogueDocument): Catalo
       return byUidMap.get(uid);
     },
     inBounds(bounds: Bounds, filter?: CatalogueQueryFilter): CatalogueStation[] {
-      return applyCatalogueFilter(spatial.queryBounds(bounds), filter);
+      const candidates = applyCatalogueFilter(
+        spatial.queryBounds(bounds),
+        filter ? { ...filter, limit: undefined } : undefined,
+      );
+      if (filter?.limit !== undefined) {
+        if (!Number.isFinite(filter.limit) || filter.limit <= 0) return [];
+        const [west, south, east, north] = bounds;
+        const span = east >= west ? east - west : east + 360 - west;
+        const center: Position = {
+          latitude: (south + north) / 2,
+          longitude: normalizeLongitude(west + span / 2),
+        };
+        return candidates
+          .map(station => ({ station, distance: distanceKm(center, station) }))
+          .sort(
+            (a, b) =>
+              a.distance - b.distance ||
+              (a.station.uid < b.station.uid ? -1 : a.station.uid > b.station.uid ? 1 : 0),
+          )
+          .slice(0, Math.floor(filter.limit))
+          .map(item => item.station);
+      }
+      return candidates;
     },
     near(
       center: Position,
@@ -217,13 +243,15 @@ export function createCatalogueIndex(document: StationCatalogueDocument): Catalo
 }
 
 export interface SpatialQueryParams {
+  /** Single-station UID for `/current`, `/live`, and `/history` routes. */
+  readonly station?: string;
   readonly ids?: readonly string[];
   readonly bounds?: Bounds;
   readonly near?: {
     readonly position: Position;
     readonly radiusKm: number;
   };
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -287,6 +315,7 @@ export interface StationsHttpClient extends StationsClient {
 function buildQueryString(query?: SpatialQueryParams): string {
   if (!query) return '';
   const params = new URLSearchParams();
+  if (query.station) params.set('station', query.station);
   if (query.ids?.length) params.set('ids', query.ids.join(','));
   if (query.bounds) params.set('bbox', query.bounds.join(','));
   if (query.near) {
@@ -418,7 +447,7 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
     uid: string,
     request?: StationsRequestOptions,
   ): Promise<StationsClientResult<StationCurrent>> =>
-    requestJson(`${base}/current?station=${encodeURIComponent(uid)}`, parseStationCurrentJson, request);
+    requestJson(endpointUrl('current', { station: uid }), parseStationCurrentJson, request);
 
   return {
     endpointUrl,
@@ -455,13 +484,14 @@ export interface ViewportStationSnapshot {
   readonly feed: StationFeed | null;
   readonly geojson: StationFeatureCollection | null;
   readonly loading: boolean;
+  /** Monotonic receipt timestamp from `options.now` (defaults to `performance.now()`). */
   readonly updatedAtMs: number | null;
 }
 
 export interface ViewportStationStoreOptions {
   readonly client: StationsClient;
   readonly initialBounds?: Bounds;
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -472,6 +502,8 @@ export interface ViewportStationStoreOptions {
   readonly history?: boolean;
   readonly catalogueByUid?: ReadonlyMap<string, CatalogueStation>;
   readonly timeoutMs?: number;
+  /** Monotonic clock for `updatedAtMs`. Defaults to `performance.now()`. */
+  readonly now?: () => number;
 }
 
 export interface ViewportStationStore {
@@ -484,6 +516,7 @@ export interface ViewportStationStore {
 export function createViewportStationStore(
   options: ViewportStationStoreOptions,
 ): ViewportStationStore {
+  const now = options.now ?? (() => performance.now());
   const listeners = new Set<() => void>();
   let snapshot: ViewportStationSnapshot = {
     bounds: options.initialBounds ? [...options.initialBounds] : null,
@@ -560,7 +593,7 @@ export function createViewportStationStore(
         feed: result.data,
         geojson: feedToGeoJson(result.data, options.catalogueByUid),
         loading: false,
-        updatedAtMs: Date.now(),
+        updatedAtMs: now(),
       });
     });
     active = { bounds, controller, promise };

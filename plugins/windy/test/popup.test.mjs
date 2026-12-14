@@ -71,7 +71,7 @@ test('one popup moves and updates content in place, preserving its nodes and scr
   assert.equal(popup.options.closeOnClick, false);
   adapter.update(entry, metric, 1000);
   assert.equal(map.layers.size, 1);
-  assert.equal(listeners.get('keydown').capture, true);
+  assert.equal(Boolean(listeners.get('keydown').capture), false);
   const root = popup.content;
   const [heading, source, wind, state, notice, rows, link] = root.children;
   assert.equal(heading.children[0].textContent, '<img src=x>');
@@ -131,6 +131,35 @@ test('external removal deselects without restoring focus and destroy detaches li
   assert.deepEqual(closed, [false, false]);
   assert.equal(map.layers.size, 0);
   assert.equal(listeners.size, 0);
+});
+
+test('bubble-phase Escape ignores external inputs, modals, and already-handled events', t => {
+  const { map, listeners } = setup(t);
+  const closed = [];
+  const adapter = createStationPopup(map, restore => closed.push(restore));
+  adapter.update(entry, {
+    wind: metric,
+    temp: { convertValue: kelvin => `${Math.round(((kelvin - 273.15) * 9) / 5 + 32)} °F` },
+    elevation: { convertValue: metres => `${Math.round(metres * 3.28084)} ft` },
+  }, 1000);
+  const root = Popup.instances[0].content;
+  const rows = root.children[5];
+  assert.equal(rows.children[5].textContent, '32 °F');
+  assert.equal(rows.children[7].textContent, '0 ft');
+
+  const keydown = listeners.get('keydown').handler;
+  keydown({ key: 'Escape', defaultPrevented: true, target: null, preventDefault() {}, stopPropagation() {} });
+  keydown({ key: 'Escape', defaultPrevented: false, target: { tagName: 'INPUT' }, preventDefault() {}, stopPropagation() {} });
+  keydown({ key: 'Escape', defaultPrevented: false, target: { tagName: 'DIV', closest: sel => sel.includes('[role="dialog"]') ? {} : null }, preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(closed, []);
+  assert.equal(map.layers.size, 1);
+
+  let prevented = false;
+  keydown({ key: 'Escape', defaultPrevented: false, target: { tagName: 'BODY', closest: () => null }, preventDefault() { prevented = true; }, stopPropagation() {} });
+  assert.equal(prevented, true);
+  assert.deepEqual(closed, [true]);
+  assert.equal(map.layers.size, 0);
+  adapter.destroy();
 });
 
 test('popup styling overrides the host wrapper and tip only for station popups', async () => {

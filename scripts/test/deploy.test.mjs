@@ -113,13 +113,30 @@ test('crawl checkpoints live under a private key and a first restore tolerates a
   assert.ok(!isMissingObject(undefined));
 });
 
-test('planWorkerSecrets sets present names, removes stale ones and skips the rest', () => {
-  const names = ['A_KEY', 'B_KEY', 'C_KEY', 'D_KEY'];
-  const plan = planWorkerSecrets(names, { A_KEY: ' a-value ', B_KEY: '', D_KEY: undefined }, ['B_KEY', 'A_KEY']);
-  assert.deepEqual(plan.patch, { A_KEY: 'a-value', B_KEY: null });
-  assert.deepEqual(plan.set, ['A_KEY']);
-  assert.deepEqual(plan.removed, ['B_KEY']);
-  assert.deepEqual(plan.absent, ['C_KEY', 'D_KEY']);
+test('planWorkerSecrets distinguishes additions/updates and requires allowDelete for removals', () => {
+  const names = ['A_KEY', 'B_KEY', 'C_KEY', 'D_KEY', 'E_KEY'];
+  const blocked = planWorkerSecrets(
+    names,
+    { A_KEY: ' a-value ', B_KEY: '', D_KEY: undefined, E_KEY: 'new-value' },
+    ['B_KEY', 'A_KEY'],
+  );
+  assert.deepEqual(blocked.patch, { A_KEY: 'a-value', E_KEY: 'new-value' });
+  assert.deepEqual(blocked.added, ['E_KEY']);
+  assert.deepEqual(blocked.updated, ['A_KEY']);
+  assert.deepEqual(blocked.set, ['A_KEY', 'E_KEY']);
+  assert.deepEqual(blocked.removed, []);
+  assert.deepEqual(blocked.blockedRemovals, ['B_KEY']);
+  assert.deepEqual(blocked.absent, ['C_KEY', 'D_KEY']);
+
+  const allowed = planWorkerSecrets(
+    names,
+    { A_KEY: ' a-value ', B_KEY: '', D_KEY: undefined, E_KEY: 'new-value' },
+    ['B_KEY', 'A_KEY'],
+    { allowDelete: true },
+  );
+  assert.deepEqual(allowed.patch, { A_KEY: 'a-value', B_KEY: null, E_KEY: 'new-value' });
+  assert.deepEqual(allowed.removed, ['B_KEY']);
+  assert.deepEqual(allowed.blockedRemovals, []);
 
   const untouched = planWorkerSecrets(names, {}, []);
   assert.deepEqual(untouched.patch, {});
@@ -154,7 +171,7 @@ test('putObjectArgs passes --content-encoding only when the artifact declares on
   assert.equal(plain.at(-1), '--local');
 });
 
-test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and prunes stale ones', () => {
+test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and gates pruning on allowDelete', () => {
   assert.throws(
     () => validateWorkerSecretEnv({ SYNOPTIC_TOKEN: 'tok', SYNOPTIC_API_KEY: 'legacy-key' }),
     /Ambiguous Synoptic credentials/,
@@ -163,13 +180,23 @@ test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and pr
     () => validateWorkerSecretEnv({ SYNOPTIC_API_KEY: 'legacy-key' }),
     /Deprecated SYNOPTIC_API_KEY/,
   );
-  const plan = planWorkerSecrets(
+  const blocked = planWorkerSecrets(
     ['SYNOPTIC_TOKEN'],
     { SYNOPTIC_TOKEN: 'pre-provisioned-token' },
     ['SYNOPTIC_TOKEN', 'SYNOPTIC_API_KEY'],
   );
-  assert.deepEqual(plan.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token', SYNOPTIC_API_KEY: null });
-  assert.deepEqual(plan.removed, ['SYNOPTIC_API_KEY']);
+  assert.deepEqual(blocked.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token' });
+  assert.deepEqual(blocked.removed, []);
+  assert.deepEqual(blocked.blockedRemovals, ['SYNOPTIC_API_KEY']);
+
+  const allowed = planWorkerSecrets(
+    ['SYNOPTIC_TOKEN'],
+    { SYNOPTIC_TOKEN: 'pre-provisioned-token' },
+    ['SYNOPTIC_TOKEN', 'SYNOPTIC_API_KEY'],
+    { allowDelete: true },
+  );
+  assert.deepEqual(allowed.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token', SYNOPTIC_API_KEY: null });
+  assert.deepEqual(allowed.removed, ['SYNOPTIC_API_KEY']);
 });
 
 test('checkpoint sync isolates failed runs under checkpoints/runs/<runId>.tar.gz and refuses to overwrite last-good', t => {

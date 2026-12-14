@@ -1,5 +1,5 @@
 import type { WindyDataEntry } from './data.ts';
-import { presentStation, type WindMetric } from './presentation.ts';
+import { presentStation, type StationMetrics, type UnitMetric } from './presentation.ts';
 
 export function createStationPopup(map: L.LeafletGlMap, onClose: (restoreFocus: boolean) => void) {
   const root = document.createElement('section');
@@ -45,24 +45,43 @@ export function createStationPopup(map: L.LeafletGlMap, onClose: (restoreFocus: 
   function close(restoreFocus = false) {
     if (!open) return;
     open = false;
-    document.removeEventListener('keydown', keydown, true);
+    document.removeEventListener('keydown', keydown);
     removing = true;
     popup.remove();
     removing = false;
     onClose(restoreFocus);
   }
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
+  function isExternalInputOrModal(target: EventTarget | null): boolean {
+    if (!target || typeof target !== 'object') return false;
+    if (typeof root.contains === 'function' && root.contains(target as Node)) return false;
+    const el = target as {
+      tagName?: unknown;
+      isContentEditable?: unknown;
+      closest?: (selector: string) => unknown;
+    };
+    const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true) {
+      return true;
     }
+    if (typeof el.closest === 'function') {
+      if (el.closest('[role="dialog"], [aria-modal="true"], dialog, .modal, input, textarea, select, [contenteditable="true"]')) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (isExternalInputOrModal(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
   }
   function stop(event: Event) { event.stopPropagation(); }
   function removed() {
     if (!removing && open) {
       open = false;
-      document.removeEventListener('keydown', keydown, true);
+      document.removeEventListener('keydown', keydown);
       onClose(false);
     }
   }
@@ -73,7 +92,7 @@ export function createStationPopup(map: L.LeafletGlMap, onClose: (restoreFocus: 
   for (const event of stoppedEvents) root.addEventListener(event, stop);
   popup.on('remove', removed);
 
-  function update(entry: WindyDataEntry, metric: WindMetric, nowMs: number) {
+  function update(entry: WindyDataEntry, metric: UnitMetric | StationMetrics, nowMs: number) {
     const view = presentStation(entry, metric, nowMs);
     text(name, entry.station.name);
     text(source, `Station observation · ${view.source === entry.station.vendor ? view.source : `${view.source} · ${entry.station.vendor}`}`);
@@ -99,7 +118,7 @@ export function createStationPopup(map: L.LeafletGlMap, onClose: (restoreFocus: 
     }
     if (!open) {
       open = true;
-      document.addEventListener('keydown', keydown, true);
+      document.addEventListener('keydown', keydown);
       popup.openOn(map);
     }
   }

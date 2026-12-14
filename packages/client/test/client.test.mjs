@@ -410,3 +410,47 @@ test('viewport forwards category, launch and current-only selection to the clien
   assert.equal(requested.launch, 'launch');
   assert.equal(requested.history, false);
 });
+
+test('endpointUrl includes station query parameter for current, live, and history routes', () => {
+  const client = createStationsClient({ baseUrl: 'https://stations.example/api/stations' });
+  assert.equal(
+    client.endpointUrl('current', { station: 'holfuy:1652' }),
+    'https://stations.example/api/stations/current?station=holfuy%3A1652',
+  );
+  assert.equal(
+    client.endpointUrl('live', { station: 'holfuy:1652' }),
+    'https://stations.example/api/stations/live?station=holfuy%3A1652',
+  );
+  assert.equal(
+    client.endpointUrl('history', { station: 'holfuy:1652', hours: 6 }),
+    'https://stations.example/api/stations/history?station=holfuy%3A1652&hours=6',
+  );
+});
+
+test('inBounds ranks candidates by distance from bounds center before applying limit', () => {
+  const base = INITIAL_SEED_STATIONS[0];
+  const swCorner = { ...base, uid: 'custom:sw', vendor: 'custom', nativeId: 'sw', latitude: 40.1, longitude: 40.1 };
+  const center = { ...base, uid: 'custom:center', vendor: 'custom', nativeId: 'center', latitude: 42.0, longitude: 42.0 };
+  const neCorner = { ...base, uid: 'custom:ne', vendor: 'custom', nativeId: 'ne', latitude: 43.9, longitude: 43.9 };
+  const index = createCatalogueIndex({
+    schemaVersion: 1,
+    generatedAt: '2026-10-26T18:05:00Z',
+    regions: [],
+    stations: [swCorner, neCorner, center],
+  });
+  const limited = index.inBounds([40, 40, 44, 44], { limit: 1 });
+  assert.deepEqual(limited.map(s => s.uid), ['custom:center']);
+});
+
+test('createViewportStationStore uses monotonic timing for updatedAtMs', async () => {
+  let mono = 12_345;
+  const store = createViewportStationStore({
+    client: { loadFeed: async () => emptyFeed() },
+    now: () => mono,
+  });
+  const snap1 = await store.setViewport([43, 39, 45, 41]);
+  assert.equal(snap1.updatedAtMs, 12_345);
+  mono = 15_000;
+  const snap2 = await store.refresh();
+  assert.equal(snap2.updatedAtMs, 15_000);
+});

@@ -665,3 +665,118 @@ test('upstream discovery parsers null invalid non-IANA timeZones so stations sur
   assert.equal(wm.station.timeZone, null);
   assert.ok(parseCatalogueStation(wm.station));
 });
+
+test('CONAGUA discovery is disabled until live-verified and drops metadata-only seeds', async () => {
+  let fetches = 0;
+  let ledger = null;
+  const verifiedSeed = {
+    ...station('conagua'),
+    uid: 'conagua:EMA1',
+    nativeId: 'EMA1',
+    latitude: 19.4,
+    longitude: -99.1,
+    country: 'MX',
+    locator: { endpointUrl: 'https://smn.conagua.gob.mx/ema/EMA1.json' },
+  };
+  const unverifiedSeed = {
+    ...station('conagua'),
+    uid: 'conagua:EMA2',
+    nativeId: 'EMA2',
+    latitude: 19.4,
+    longitude: -99.1,
+    country: 'MX',
+    locator: { idEstacion: 'EMA2' },
+  };
+  const discovered = await conaguaProvider.discover({
+    regions: ['MX'],
+    seeds: [verifiedSeed, unverifiedSeed],
+    includeRemoteDiscovery: true,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+    environment: {
+      fetch: async () => {
+        fetches += 1;
+        return new Response('[]', { status: 200 });
+      },
+      cache: memoryCache(),
+      now: () => new Date(now),
+      logger: () => {},
+    },
+  });
+  assert.equal(conaguaProvider.discoveryMode, 'disabled');
+  assert.equal(fetches, 0);
+  assert.deepEqual(ledger, { discoveryMode: 'disabled', expectedQueries: 0, completedQueries: 0 });
+  assert.deepEqual(discovered.map(s => s.uid), ['conagua:EMA1']);
+});
+
+test('CWOP discovery raises hub cnt to 30 and adds launch-centered probes for underserved CA/MX/AM launches', async () => {
+  const { cwopProvider } = await import('../dist/index.js');
+  const seenUrls = [];
+  let ledger = null;
+  await cwopProvider.discover({
+    regions: ['MX'],
+    launches: [
+      { slug: 'mx-tapalpa', name: 'Tapalpa', latitude: 19.95, longitude: -103.76 },
+      { slug: 'mx-monterrey-launch', name: 'Chipinque', latitude: 25.61, longitude: -100.36 },
+      { slug: 'mx-chiapas', name: 'San Cristobal', latitude: 16.74, longitude: -92.64 },
+    ],
+    includeRemoteDiscovery: true,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+    environment: {
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async input => {
+          seenUrls.push(String(input));
+          return new Response('<html><table></table></html>', { status: 200 });
+        },
+      }),
+      cache: memoryCache(),
+      now: () => new Date(now),
+      logger: () => {},
+    },
+  });
+  assert.ok(seenUrls.length >= 6, 'MX baseline hubs plus distant MX launch probe must be queried');
+  assert.ok(seenUrls.every(u => u.includes('cnt=30')), 'all CWOP near queries must use cnt=30');
+  assert.ok(
+    seenUrls.some(u => u.includes('lat=16.74') && u.includes('lon=-92.64')),
+    'distant underserved MX launch must be probed',
+  );
+  assert.equal(ledger?.discoveryMode, 'launch-probed');
+  assert.equal(ledger?.completedQueries, ledger?.expectedQueries);
+});
+
+test('Weather Underground discovery reports seeded-only 0/0 ledger when wuApiKey is missing', async () => {
+  const { wundergroundProvider } = await import('../dist/index.js');
+  let fetches = 0;
+  let ledger = null;
+  await wundergroundProvider.discover({
+    regions: ['US', 'AM'],
+    includeRemoteDiscovery: true,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+    environment: {
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async () => {
+          fetches += 1;
+          return new Response('{}', { status: 200 });
+        },
+      }),
+      cache: memoryCache(),
+      now: () => new Date(now),
+      logger: () => {},
+    },
+  });
+  assert.equal(fetches, 0);
+  assert.deepEqual(ledger, {
+    discoveryMode: 'seeded-only',
+    expectedQueries: 0,
+    completedQueries: 0,
+  });
+});

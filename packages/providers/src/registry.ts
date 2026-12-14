@@ -143,31 +143,24 @@ export function toStationConfig(
   station: CatalogueStation,
   credentials?: ProviderCredentials,
 ): StationConfigInput {
-  // Adapters copy `station.name` into the meteo config (including closures), so
-  // the short label must be on the station passed in. The catalogue record is
-  // not mutated.
-  const feedStation =
-    station.shortName && station.shortName !== station.name
-      ? { ...station, name: station.shortName }
-      : station;
-  const provider = providerForVendor(feedStation.vendor);
+  const provider = providerForVendor(station.vendor);
   if (!provider) {
-    const meta = stationMetaFromCatalogue(feedStation, feedStation.vendor);
+    const meta = stationMetaFromCatalogue(station, station.vendor);
     return {
       vendor: 'custom',
-      id: feedStation.uid,
-      name: feedStation.name,
-      latitude: feedStation.latitude,
-      longitude: normalizeBoundaryLongitude(feedStation.longitude),
-      elevationM: feedStation.elevationM,
-      timeZone: validIanaTimeZone(feedStation.timeZone),
-      pageUrl: feedStation.pageUrl,
+      id: station.uid,
+      name: station.name,
+      latitude: station.latitude,
+      longitude: normalizeBoundaryLongitude(station.longitude),
+      elevationM: station.elevationM,
+      timeZone: validIanaTimeZone(station.timeZone),
+      pageUrl: station.pageUrl,
       async load() {
         return unavailableStation(meta, 'not_configured');
       },
     };
   }
-  return provider.toStationConfig(feedStation, credentials);
+  return provider.toStationConfig(station, credentials);
 }
 
 export function toStationConfigs(

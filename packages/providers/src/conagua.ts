@@ -14,13 +14,11 @@ import {
   type Reading,
 } from '@azohra/meteo.station';
 import {
-  logUpstreamFailure,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
 import {
   defineStationAdapter,
-  resolveEnvironment,
 } from './server.ts';
 import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
@@ -196,32 +194,32 @@ export const loadConaguaStation = defineStationAdapter<
 
 const coverage: Coverage = { kind: 'global' };
 
+/**
+ * CONAGUA remote discovery is disabled until a live-verified SMN EMA observation
+ * endpoint is available: `ConsultaCapas.php` only returns catalogue metadata
+ * without `locator.endpointUrl`, which `toStationConfig` requires.
+ * Explicit seeds carrying a verified `locator.endpointUrl` are still preserved.
+ */
 export const conaguaProvider: StationNetworkProvider = {
   vendor: 'conagua',
   coverage,
+  discoveryMode: 'disabled',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
-    const seeds = (options.seeds ?? []).filter(station => station.vendor === 'conagua');
-    const batches: CatalogueStation[][] = [seeds];
+    const seeds = (options.seeds ?? []).filter(
+      station =>
+        station.vendor === 'conagua' &&
+        typeof station.locator.endpointUrl === 'string' &&
+        station.locator.endpointUrl.trim().length > 0,
+    );
     const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
 
-    if (options.includeRemoteDiscovery !== false && regions.includes('MX')) {
-      const environment = resolveEnvironment(options.environment);
-      try {
-        const text = await fetchUpstreamText(environment, {
-          url: CONAGUA_EMAS_CAPAS_URL,
-          cacheKey: 'conagua/emas/all',
-          cacheTtlSeconds: 3_600,
-          subject: 'SMN CONAGUA EMAs catalogue',
-          timeoutMs: 10_000,
-        });
-        batches.push(parseConaguaEmasCatalogue(text));
-      } catch (error) {
-        logUpstreamFailure(environment, 'CONAGUA discovery failed', error);
-        // Fallback to seeds
-      }
-    }
+    options.onDiscoveryLedger?.({
+      discoveryMode: 'disabled',
+      expectedQueries: 0,
+      completedQueries: 0,
+    });
 
-    return filterCatalogueStations(mergeCatalogueStations(batches), {
+    return filterCatalogueStations(mergeCatalogueStations([seeds]), {
       ...options,
       regions,
     });

@@ -132488,6 +132488,3768 @@
     "zephyr:6ac4b87847c98046de94e011": {
       "shortName": "Hyde Rock",
       "region": "West Coast"
+    },
+    "avalanche:1": {
+      "shortName": "Burstall"
+    },
+    "avalanche:101": {
+      "shortName": "Fish Lake"
+    },
+    "avalanche:102": {
+      "shortName": "Coffee Crk"
+    },
+    "avalanche:103": {
+      "shortName": "Clanwilliam"
+    },
+    "avalanche:104": {
+      "shortName": "Rosswood"
+    },
+    "avalanche:107": {
+      "shortName": "Simpson U"
+    },
+    "avalanche:109": {
+      "shortName": "Whymper"
+    },
+    "avalanche:111": {
+      "shortName": "Bosworth U"
+    },
+    "avalanche:113": {
+      "shortName": "Vulture"
+    },
+    "avalanche:115": {
+      "shortName": "Big Bend2"
+    },
+    "avalanche:116": {
+      "shortName": "Coleman10"
+    },
+    "avalanche:117": {
+      "shortName": "Boulder C12"
+    },
+    "avalanche:121": {
+      "shortName": "Lookout4"
+    },
+    "avalanche:123": {
+      "shortName": "Maligne"
+    },
+    "avalanche:129": {
+      "shortName": "Tangle Rdg"
+    },
+    "avalanche:132": {
+      "shortName": "Highline"
+    },
+    "avalanche:133": {
+      "shortName": "50 Mile"
+    },
+    "avalanche:134": {
+      "shortName": "73 Mile"
+    },
+    "avalanche:135": {
+      "shortName": "Albert"
+    },
+    "avalanche:137": {
+      "shortName": "Barriere"
+    },
+    "avalanche:138": {
+      "shortName": "Beasley"
+    },
+    "avalanche:139": {
+      "shortName": "Begbie"
+    },
+    "avalanche:14": {
+      "shortName": "Apex7"
+    },
+    "avalanche:140": {
+      "shortName": "Braden Road"
+    },
+    "avalanche:141": {
+      "shortName": "Canal Flats"
+    },
+    "avalanche:142": {
+      "shortName": "Chappel Crk"
+    },
+    "avalanche:144": {
+      "shortName": "Cranberry5"
+    },
+    "avalanche:145": {
+      "shortName": "Dragon Lake"
+    },
+    "avalanche:149": {
+      "shortName": "Hells3"
+    },
+    "avalanche:15": {
+      "shortName": "Coquihalla"
+    },
+    "avalanche:150": {
+      "shortName": "Helmer Lake"
+    },
+    "avalanche:151": {
+      "shortName": "Hush Lake"
+    },
+    "avalanche:152": {
+      "shortName": "Jackass2"
+    },
+    "avalanche:153": {
+      "shortName": "Kalamalka"
+    },
+    "avalanche:154": {
+      "shortName": "Larson Hill"
+    },
+    "avalanche:155": {
+      "shortName": "Lee's Hill"
+    },
+    "avalanche:156": {
+      "shortName": "Legate Crk"
+    },
+    "avalanche:157": {
+      "shortName": "Malakwa"
+    },
+    "avalanche:158": {
+      "shortName": "Mcculloch"
+    },
+    "avalanche:159": {
+      "shortName": "East Rundle"
+    },
+    "avalanche:16": {
+      "shortName": "Great Bear"
+    },
+    "avalanche:160": {
+      "shortName": "Gite Du Mt"
+    },
+    "avalanche:162": {
+      "shortName": "Mines-Madel"
+    },
+    "avalanche:163": {
+      "shortName": "Anse-Pleure"
+    },
+    "avalanche:164": {
+      "shortName": "Murdochvill"
+    },
+    "avalanche:165": {
+      "shortName": "Klotz"
+    },
+    "avalanche:17": {
+      "shortName": "Little Bear"
+    },
+    "avalanche:18": {
+      "shortName": "Bluenose"
+    },
+    "avalanche:19": {
+      "shortName": "Blowdown"
+    },
+    "avalanche:22": {
+      "shortName": "Southridge"
+    },
+    "avalanche:24": {
+      "shortName": "Dardanelle2"
+    },
+    "avalanche:25": {
+      "shortName": "London Low"
+    },
+    "avalanche:26": {
+      "shortName": "Lardeau"
+    },
+    "avalanche:27": {
+      "shortName": "Lardeau2"
+    },
+    "avalanche:3": {
+      "shortName": "Mud Lake"
+    },
+    "avalanche:31": {
+      "shortName": "Little52"
+    },
+    "avalanche:35": {
+      "shortName": "Corbin High"
+    },
+    "avalanche:36": {
+      "shortName": "Laurie"
+    },
+    "avalanche:4": {
+      "shortName": "Aster Lake"
+    },
+    "avalanche:40": {
+      "shortName": "Galena Pass"
+    },
+    "avalanche:43": {
+      "shortName": "Sliding Mtn"
+    },
+    "avalanche:44": {
+      "shortName": "Cn Overland"
+    },
+    "avalanche:49": {
+      "shortName": "Windy Pt U"
+    },
+    "avalanche:5": {
+      "shortName": "Highwood2"
+    },
+    "avalanche:50": {
+      "shortName": "Disraeli"
+    },
+    "avalanche:51": {
+      "shortName": "Endgoal"
+    },
+    "avalanche:52": {
+      "shortName": "Summit Wind"
+    },
+    "avalanche:55": {
+      "shortName": "Windy Snow"
+    },
+    "avalanche:56": {
+      "shortName": "Kasiks High"
+    },
+    "avalanche:58": {
+      "shortName": "Shames"
+    },
+    "avalanche:59": {
+      "shortName": "Iknouk"
+    },
+    "avalanche:69": {
+      "shortName": "Jade Site"
+    },
+    "avalanche:7": {
+      "shortName": "Hankin"
+    },
+    "avalanche:71": {
+      "shortName": "Brandywine4"
+    },
+    "avalanche:72": {
+      "shortName": "Tantalus"
+    },
+    "avalanche:74": {
+      "shortName": "Cayoosh"
+    },
+    "avalanche:77": {
+      "shortName": "Morrissey2"
+    },
+    "avalanche:78": {
+      "shortName": "Mica"
+    },
+    "avalanche:79": {
+      "shortName": "Link Creek"
+    },
+    "avalanche:8": {
+      "shortName": "Kakwa"
+    },
+    "avalanche:81": {
+      "shortName": "Salvus"
+    },
+    "avalanche:83": {
+      "shortName": "Hungry Hil2"
+    },
+    "avalanche:84": {
+      "shortName": "Tsitika"
+    },
+    "avalanche:91": {
+      "shortName": "Abbott"
+    },
+    "avalanche:92": {
+      "shortName": "Asulkan"
+    },
+    "avalanche:93": {
+      "shortName": "Fidelity"
+    },
+    "avalanche:95": {
+      "shortName": "Hermit"
+    },
+    "avalanche:96": {
+      "shortName": "Macdonald2"
+    },
+    "avalanche:97": {
+      "shortName": "Rockfall"
+    },
+    "avalanche:98": {
+      "shortName": "Rogers Pass"
+    },
+    "avalanche:99": {
+      "shortName": "Round Hill"
+    },
+    "avalanche:mesowest-BT094": {
+      "shortName": "Kootenay2"
+    },
+    "avalanche:mesowest-BT095": {
+      "shortName": "Stagleap2"
+    },
+    "avalanche:mesowest-BT096": {
+      "shortName": "Crags Ridg2"
+    },
+    "awc:BGTL": {
+      "shortName": "Pituffik"
+    },
+    "awc:CBAR": {
+      "shortName": "Nicholson"
+    },
+    "awc:CWAE": {
+      "shortName": "Whistler"
+    },
+    "awc:CWAQ": {
+      "shortName": "Coronach"
+    },
+    "awc:CWDJ": {
+      "shortName": "Regina Univ"
+    },
+    "awc:CWPX": {
+      "shortName": "Cape West"
+    },
+    "awc:CWRF": {
+      "shortName": "Pelly Bay 1"
+    },
+    "awc:CWRX": {
+      "shortName": "Rowley Is"
+    },
+    "awc:CWSA": {
+      "shortName": "Sable Is"
+    },
+    "awc:CWUW": {
+      "shortName": "Dewar Lakes"
+    },
+    "awc:CWWU": {
+      "shortName": "Long Pond"
+    },
+    "awc:CWZZ": {
+      "shortName": "Saglek Bay"
+    },
+    "awc:CXKI": {
+      "shortName": "Unorganized"
+    },
+    "awc:CXRH": {
+      "shortName": "Rocky Hbr"
+    },
+    "awc:CYUA": {
+      "shortName": "Shingle Pt"
+    },
+    "awc:CYUS": {
+      "shortName": "Shepherd2"
+    },
+    "awc:CYVL": {
+      "shortName": "Colville4"
+    },
+    "awc:KEKE": {
+      "shortName": "Eugene 251a"
+    },
+    "awc:KMKQ": {
+      "shortName": "Green 433"
+    },
+    "awc:KPBM": {
+      "shortName": "South 232"
+    },
+    "awc:KPZZ": {
+      "shortName": "Ship 241"
+    },
+    "awc:LFVP": {
+      "shortName": "St Pierre"
+    },
+    "awc:LTCT": {
+      "shortName": "IgdıR Apt"
+    },
+    "awc:MGCB": {
+      "shortName": "Coban Apt"
+    },
+    "awc:MGGT": {
+      "shortName": "Guatemala"
+    },
+    "awc:MGHT": {
+      "shortName": "Huehuetenan"
+    },
+    "awc:MGMM": {
+      "shortName": "Mundo Maya"
+    },
+    "awc:MGPB": {
+      "shortName": "Puerto2"
+    },
+    "awc:MGQZ": {
+      "shortName": "De Occident"
+    },
+    "awc:MGZA": {
+      "shortName": "Zacapa's"
+    },
+    "awc:MHLC": {
+      "shortName": "La Ceiba"
+    },
+    "awc:MHLM": {
+      "shortName": "Moral"
+    },
+    "awc:MHSR": {
+      "shortName": "Santa Copan"
+    },
+    "awc:MHTE": {
+      "shortName": "Tela Apt"
+    },
+    "awc:MHYR": {
+      "shortName": "Yoro Apt"
+    },
+    "awc:MMAA": {
+      "shortName": "Acapulco"
+    },
+    "awc:MMAN": {
+      "shortName": "Del Norte4"
+    },
+    "awc:MMAS": {
+      "shortName": "Aguascalien"
+    },
+    "awc:MMBT": {
+      "shortName": "Bahias"
+    },
+    "awc:MMCB": {
+      "shortName": "Cuernavaca"
+    },
+    "awc:MMCE": {
+      "shortName": "Ciudad"
+    },
+    "awc:MMCM": {
+      "shortName": "Chetumal"
+    },
+    "awc:MMCN": {
+      "shortName": "Ciudad2"
+    },
+    "awc:MMCP": {
+      "shortName": "Campeche"
+    },
+    "awc:MMCS": {
+      "shortName": "Ciudad3"
+    },
+    "awc:MMCT": {
+      "shortName": "Chichen"
+    },
+    "awc:MMCU": {
+      "shortName": "Chihuahua2"
+    },
+    "awc:MMCV": {
+      "shortName": "Ciudad4"
+    },
+    "awc:MMCZ": {
+      "shortName": "Cozumel Apt"
+    },
+    "awc:MMDO": {
+      "shortName": "Durango Apt"
+    },
+    "awc:MMEP": {
+      "shortName": "Tepic Apt"
+    },
+    "awc:MMGL": {
+      "shortName": "Guadalajara"
+    },
+    "awc:MMGM": {
+      "shortName": "Guaymas Apt"
+    },
+    "awc:MMHO": {
+      "shortName": "Hermosillo"
+    },
+    "awc:MMIA": {
+      "shortName": "Colima Apt"
+    },
+    "awc:MMIO": {
+      "shortName": "De Guadalup"
+    },
+    "awc:MMLM": {
+      "shortName": "Los Mochis"
+    },
+    "awc:MMLO": {
+      "shortName": "Leon Apt"
+    },
+    "awc:MMLP": {
+      "shortName": "La Paz Apt"
+    },
+    "awc:MMLT": {
+      "shortName": "Loreto Apt"
+    },
+    "awc:MMMA": {
+      "shortName": "General2"
+    },
+    "awc:MMMD": {
+      "shortName": "Merida Apt"
+    },
+    "awc:MMML": {
+      "shortName": "De Mexicali"
+    },
+    "awc:MMMM": {
+      "shortName": "Morelia Apt"
+    },
+    "awc:MMMT": {
+      "shortName": "Minatitlan"
+    },
+    "awc:MMMX": {
+      "shortName": "Mexico City"
+    },
+    "awc:MMMY": {
+      "shortName": "Monterrey"
+    },
+    "awc:MMMZ": {
+      "shortName": "Mazatlan"
+    },
+    "awc:MMNL": {
+      "shortName": "Quetzalcoat"
+    },
+    "awc:MMOX": {
+      "shortName": "Oaxaca Apt"
+    },
+    "awc:MMPA": {
+      "shortName": "Poza Natl"
+    },
+    "awc:MMPB": {
+      "shortName": "Puebla Apt"
+    },
+    "awc:MMPE": {
+      "shortName": "Puerto3"
+    },
+    "awc:MMPN": {
+      "shortName": "Uruapan Apt"
+    },
+    "awc:MMPQ": {
+      "shortName": "Palenque"
+    },
+    "awc:MMPR": {
+      "shortName": "Puerto4"
+    },
+    "awc:MMPS": {
+      "shortName": "Puerto5"
+    },
+    "awc:MMQT": {
+      "shortName": "Queretaro"
+    },
+    "awc:MMRX": {
+      "shortName": "Reynosa Apt"
+    },
+    "awc:MMSD": {
+      "shortName": "Los Cabos"
+    },
+    "awc:MMSL": {
+      "shortName": "Cabo Lucas"
+    },
+    "awc:MMSM": {
+      "shortName": "Los Acozac"
+    },
+    "awc:MMSP": {
+      "shortName": "San Potosi"
+    },
+    "awc:MMTG": {
+      "shortName": "Tuxtla"
+    },
+    "awc:MMTJ": {
+      "shortName": "Tijuana Ap2"
+    },
+    "awc:MMTL": {
+      "shortName": "De Puerto"
+    },
+    "awc:MMTM": {
+      "shortName": "Tampico Apt"
+    },
+    "awc:MMTO": {
+      "shortName": "Lic. Mateos"
+    },
+    "awc:MMTP": {
+      "shortName": "Tapachula"
+    },
+    "awc:MMUN": {
+      "shortName": "Cancun Apt"
+    },
+    "awc:MMVA": {
+      "shortName": "Villahermos"
+    },
+    "awc:MMVR": {
+      "shortName": "Veracruz"
+    },
+    "awc:MMZC": {
+      "shortName": "Zacatecas"
+    },
+    "awc:MMZH": {
+      "shortName": "Ixtapa Apt"
+    },
+    "awc:MMZO": {
+      "shortName": "Manzanillo"
+    },
+    "awc:MZBZ": {
+      "shortName": "Belize Apt"
+    },
+    "cwop:CW6293": {
+      "shortName": "CW6293"
+    },
+    "cwop:CW6688": {
+      "shortName": "CW6688"
+    },
+    "cwop:DW5735": {
+      "shortName": "DW5735"
+    },
+    "cwop:DW8782": {
+      "shortName": "DW8782"
+    },
+    "cwop:EW0876": {
+      "shortName": "EW0876"
+    },
+    "cwop:EW1159": {
+      "shortName": "EW1159"
+    },
+    "cwop:EW2077": {
+      "shortName": "EW2077"
+    },
+    "cwop:EW2704": {
+      "shortName": "EW2704"
+    },
+    "cwop:EW7678": {
+      "shortName": "EW7678"
+    },
+    "cwop:FW2983": {
+      "shortName": "FW2983"
+    },
+    "cwop:FW3830": {
+      "shortName": "FW3830"
+    },
+    "cwop:FW4013": {
+      "shortName": "FW4013"
+    },
+    "cwop:FW4395": {
+      "shortName": "FW4395"
+    },
+    "cwop:FW6229": {
+      "shortName": "FW6229"
+    },
+    "cwop:FW6582": {
+      "shortName": "FW6582"
+    },
+    "cwop:FW9191": {
+      "shortName": "FW9191"
+    },
+    "cwop:GW0982": {
+      "shortName": "GW0982"
+    },
+    "cwop:GW1717": {
+      "shortName": "GW1717"
+    },
+    "cwop:GW2260": {
+      "shortName": "GW2260"
+    },
+    "cwop:GW4646": {
+      "shortName": "GW4646"
+    },
+    "cwop:GW5604": {
+      "shortName": "GW5604"
+    },
+    "cwop:VE6EN": {
+      "shortName": "VE6EN"
+    },
+    "cwop:VE6RWM-WX": {
+      "shortName": "VE6RWM-WX"
+    },
+    "cwop:W4MLN-2": {
+      "shortName": "W4MLN-2"
+    },
+    "eccc:CAAB": {
+      "shortName": "St Alban's"
+    },
+    "eccc:CAAW": {
+      "shortName": "Shearwater"
+    },
+    "eccc:CABB": {
+      "shortName": "Bedford10"
+    },
+    "eccc:CABF": {
+      "shortName": "Burgeo Nl"
+    },
+    "eccc:CABH": {
+      "shortName": "Winterland"
+    },
+    "eccc:CABR": {
+      "shortName": "Bedford11"
+    },
+    "eccc:CACM": {
+      "shortName": "Cormack"
+    },
+    "eccc:CACP": {
+      "shortName": "Baccaro Pt"
+    },
+    "eccc:CACQ": {
+      "shortName": "Miramichi"
+    },
+    "eccc:CADL": {
+      "shortName": "Daniel's"
+    },
+    "eccc:CADN": {
+      "shortName": "Doaktown"
+    },
+    "eccc:CADS": {
+      "shortName": "St Lawrenc2"
+    },
+    "eccc:CAEI": {
+      "shortName": "Eskasoni"
+    },
+    "eccc:CAFC": {
+      "shortName": "Fredericton"
+    },
+    "eccc:CAFL": {
+      "shortName": "Churchill2"
+    },
+    "eccc:CAFY": {
+      "shortName": "Fundy Park"
+    },
+    "eccc:CAGL": {
+      "shortName": "Collegevil4"
+    },
+    "eccc:CAHD": {
+      "shortName": "Halifax5"
+    },
+    "eccc:CAHK": {
+      "shortName": "Halifax6"
+    },
+    "eccc:CAHR": {
+      "shortName": "Harrington5"
+    },
+    "eccc:CAHT": {
+      "shortName": "Cheticamp"
+    },
+    "eccc:CAHV": {
+      "shortName": "Happy Vly6"
+    },
+    "eccc:CAHW": {
+      "shortName": "Halifax7"
+    },
+    "eccc:CAJH": {
+      "shortName": "Garnett"
+    },
+    "eccc:CAJT": {
+      "shortName": "Stephenvil3"
+    },
+    "eccc:CAJW": {
+      "shortName": "St West"
+    },
+    "eccc:CAKC": {
+      "shortName": "Kouchibougu"
+    },
+    "eccc:CAMR": {
+      "shortName": "Millertown"
+    },
+    "eccc:CAMS": {
+      "shortName": "Mechanic2"
+    },
+    "eccc:CANH": {
+      "shortName": "Stanhope"
+    },
+    "eccc:CANR": {
+      "shortName": "Aaldersvill"
+    },
+    "eccc:CAOH": {
+      "shortName": "U Stewiacke"
+    },
+    "eccc:CAOS": {
+      "shortName": "Osborne"
+    },
+    "eccc:CAPB": {
+      "shortName": "Port40"
+    },
+    "eccc:CAPR": {
+      "shortName": "Parrsboro"
+    },
+    "eccc:CAQY": {
+      "shortName": "Sydney2"
+    },
+    "eccc:CARP": {
+      "shortName": "Red Pines"
+    },
+    "eccc:CASB": {
+      "shortName": "Sable Is2"
+    },
+    "eccc:CASF": {
+      "shortName": "Sussex Crn"
+    },
+    "eccc:CAUU": {
+      "shortName": "Louisbourg"
+    },
+    "eccc:CAVA": {
+      "shortName": "Bonavista"
+    },
+    "eccc:CAWR": {
+      "shortName": "Wreckhouse"
+    },
+    "eccc:CBBC": {
+      "shortName": "Bella"
+    },
+    "eccc:CCPY": {
+      "shortName": "Pelly"
+    },
+    "eccc:CEQI": {
+      "shortName": "Yarmouth2"
+    },
+    "eccc:CERM": {
+      "shortName": "Edmundston"
+    },
+    "eccc:CESB": {
+      "shortName": "Shelburne2"
+    },
+    "eccc:CEWD": {
+      "shortName": "Woodstock17"
+    },
+    "eccc:CGAH": {
+      "shortName": "La Iv"
+    },
+    "eccc:CGBC": {
+      "shortName": "Baie2"
+    },
+    "eccc:CGCH": {
+      "shortName": "Chibougamau"
+    },
+    "eccc:CGCL": {
+      "shortName": "Causapscal"
+    },
+    "eccc:CGGA": {
+      "shortName": "Gaspe Apt"
+    },
+    "eccc:CGKM": {
+      "shortName": "Scheffervil"
+    },
+    "eccc:CGMG": {
+      "shortName": "Matagami"
+    },
+    "eccc:CGOJ": {
+      "shortName": "Ile"
+    },
+    "eccc:CGRQ": {
+      "shortName": "Trois"
+    },
+    "eccc:CGSA": {
+      "shortName": "St-Camille"
+    },
+    "eccc:CGTL": {
+      "shortName": "Mt-Tremblan"
+    },
+    "eccc:CGVO": {
+      "shortName": "Val-D'or"
+    },
+    "eccc:CMBE": {
+      "shortName": "Bagotville"
+    },
+    "eccc:CMFJ": {
+      "shortName": "Kuujjuarapi"
+    },
+    "eccc:CMFM": {
+      "shortName": "Foret"
+    },
+    "eccc:CMFX": {
+      "shortName": "Salluit"
+    },
+    "eccc:CMGB": {
+      "shortName": "Granby5"
+    },
+    "eccc:CMGZ": {
+      "shortName": "Grandes"
+    },
+    "eccc:CMIN": {
+      "shortName": "Parc"
+    },
+    "eccc:CMJI": {
+      "shortName": "Mont3"
+    },
+    "eccc:CMJK": {
+      "shortName": "Inukjuak"
+    },
+    "eccc:CMJN": {
+      "shortName": "New East"
+    },
+    "eccc:CMLU": {
+      "shortName": "Lemieux"
+    },
+    "eccc:CMMY": {
+      "shortName": "St-Michel"
+    },
+    "eccc:CMNT": {
+      "shortName": "Natashquan"
+    },
+    "eccc:CMRF": {
+      "shortName": "Riv"
+    },
+    "eccc:CMSI": {
+      "shortName": "St-Germain"
+    },
+    "eccc:CMTH": {
+      "shortName": "Thetford2"
+    },
+    "eccc:CMUS": {
+      "shortName": "Nantes2"
+    },
+    "eccc:CNBB": {
+      "shortName": "Kugaaruk"
+    },
+    "eccc:CNBI": {
+      "shortName": "Bathurst"
+    },
+    "eccc:CNCD": {
+      "shortName": "Kinngait"
+    },
+    "eccc:CNCN": {
+      "shortName": "Clinton14"
+    },
+    "eccc:CNCO": {
+      "shortName": "Kugluktuk"
+    },
+    "eccc:CNCS": {
+      "shortName": "Chesterfl10"
+    },
+    "eccc:CNDT": {
+      "shortName": "Pond Inlet"
+    },
+    "eccc:CNEK": {
+      "shortName": "Eureka14"
+    },
+    "eccc:CNFR": {
+      "shortName": "Fort Ross"
+    },
+    "eccc:CNGC": {
+      "shortName": "Grise Fiord"
+    },
+    "eccc:CNGH": {
+      "shortName": "Gateshead"
+    },
+    "eccc:CNPK": {
+      "shortName": "Pekisko"
+    },
+    "eccc:CNPL": {
+      "shortName": "Cape20"
+    },
+    "eccc:CNPV": {
+      "shortName": "Cape21"
+    },
+    "eccc:CNSG": {
+      "shortName": "Svartevaeg"
+    },
+    "eccc:CNSQ": {
+      "shortName": "Sanikiluaq"
+    },
+    "eccc:CNVQ": {
+      "shortName": "Norman6"
+    },
+    "eccc:CNYE": {
+      "shortName": "Yellowknife"
+    },
+    "eccc:CNZS": {
+      "shortName": "Coral Hbr"
+    },
+    "eccc:COBQ": {
+      "shortName": "Belleville7"
+    },
+    "eccc:COCE": {
+      "shortName": "Cedar Spg2"
+    },
+    "eccc:COCP": {
+      "shortName": "Chapleau"
+    },
+    "eccc:COGE": {
+      "shortName": "Geraldton"
+    },
+    "eccc:COGI": {
+      "shortName": "Guelph Inst"
+    },
+    "eccc:COGP": {
+      "shortName": "Ogoki Post"
+    },
+    "eccc:COKN": {
+      "shortName": "King North"
+    },
+    "eccc:COSL": {
+      "shortName": "Sioux3"
+    },
+    "eccc:COSM": {
+      "shortName": "Sault Mari2"
+    },
+    "eccc:COTL": {
+      "shortName": "Big Trout"
+    },
+    "eccc:COTR": {
+      "shortName": "Terrace Bay"
+    },
+    "eccc:COTU": {
+      "shortName": "Peterboroug"
+    },
+    "eccc:COWP": {
+      "shortName": "Wasaga"
+    },
+    "eccc:COWW": {
+      "shortName": "Weagamow Lk"
+    },
+    "eccc:CPBM": {
+      "shortName": "Beaver9"
+    },
+    "eccc:CPBO": {
+      "shortName": "Brandon5"
+    },
+    "eccc:CPCH": {
+      "shortName": "Ft Chipewya"
+    },
+    "eccc:CPCI": {
+      "shortName": "Calgary"
+    },
+    "eccc:CPCK": {
+      "shortName": "Pincher Crk"
+    },
+    "eccc:CPCY": {
+      "shortName": "Carway"
+    },
+    "eccc:CPGF": {
+      "shortName": "Great Fall5"
+    },
+    "eccc:CPGH": {
+      "shortName": "Gimli"
+    },
+    "eccc:CPHJ": {
+      "shortName": "High Level2"
+    },
+    "eccc:CPIF": {
+      "shortName": "Is Falls2"
+    },
+    "eccc:CPII": {
+      "shortName": "Is Lk South"
+    },
+    "eccc:CPIL": {
+      "shortName": "Loon Lake2"
+    },
+    "eccc:CPIN": {
+      "shortName": "Bernard Hbr"
+    },
+    "eccc:CPIV": {
+      "shortName": "Island Lake"
+    },
+    "eccc:CPJM": {
+      "shortName": "Estevan"
+    },
+    "eccc:CPJN": {
+      "shortName": "Jenpeg"
+    },
+    "eccc:CPLE": {
+      "shortName": "Lynn Lake"
+    },
+    "eccc:CPLS": {
+      "shortName": "Key Lake"
+    },
+    "eccc:CPMK": {
+      "shortName": "Mankota"
+    },
+    "eccc:CPNX": {
+      "shortName": "Ranfurly"
+    },
+    "eccc:CPOW": {
+      "shortName": "Snow Lake"
+    },
+    "eccc:CPOX": {
+      "shortName": "Saskatoon"
+    },
+    "eccc:CPOY": {
+      "shortName": "Cypress Riv"
+    },
+    "eccc:CPPR": {
+      "shortName": "Prince4"
+    },
+    "eccc:CPQD": {
+      "shortName": "The Pas"
+    },
+    "eccc:CPQW": {
+      "shortName": "North93"
+    },
+    "eccc:CPRJ": {
+      "shortName": "Yorkton"
+    },
+    "eccc:CPRV": {
+      "shortName": "Roma"
+    },
+    "eccc:CPSY": {
+      "shortName": "Kindersley"
+    },
+    "eccc:CPTG": {
+      "shortName": "Kleefeld"
+    },
+    "eccc:CPTO": {
+      "shortName": "Thompson12"
+    },
+    "eccc:CPUN": {
+      "shortName": "Pilger"
+    },
+    "eccc:CPWX": {
+      "shortName": "Waseca2"
+    },
+    "eccc:CPYQ": {
+      "shortName": "Churchill3"
+    },
+    "eccc:CPYS": {
+      "shortName": "Yellow7"
+    },
+    "eccc:CPZC": {
+      "shortName": "Campsie"
+    },
+    "eccc:CPZH": {
+      "shortName": "Slave Lake"
+    },
+    "eccc:CT12": {
+      "shortName": "Burlingto20"
+    },
+    "eccc:CTAG": {
+      "shortName": "Ft Frances"
+    },
+    "eccc:CTBF": {
+      "shortName": "Brantford2"
+    },
+    "eccc:CTBO": {
+      "shortName": "Brockville"
+    },
+    "eccc:CTBT": {
+      "shortName": "Beatrice3"
+    },
+    "eccc:CTCK": {
+      "shortName": "Moose Wells"
+    },
+    "eccc:CTKG": {
+      "shortName": "Kingston14"
+    },
+    "eccc:CTKR": {
+      "shortName": "Kenora"
+    },
+    "eccc:CTLS": {
+      "shortName": "Lk Provinci"
+    },
+    "eccc:CTMS": {
+      "shortName": "Timmins"
+    },
+    "eccc:CTNK": {
+      "shortName": "Algonquin"
+    },
+    "eccc:CTPM": {
+      "shortName": "Pembroke7"
+    },
+    "eccc:CTRA": {
+      "shortName": "Rawson Lake"
+    },
+    "eccc:CTSB": {
+      "shortName": "Sudbury2"
+    },
+    "eccc:CTTR": {
+      "shortName": "Tobermory"
+    },
+    "eccc:CTUX": {
+      "shortName": "Uxbridge2"
+    },
+    "eccc:CTWL": {
+      "shortName": "Welland"
+    },
+    "eccc:CTXR": {
+      "shortName": "Earlton"
+    },
+    "eccc:CTZE": {
+      "shortName": "Gore Bay"
+    },
+    "eccc:CTZN": {
+      "shortName": "North Bay2"
+    },
+    "eccc:CTZR": {
+      "shortName": "Sarnia"
+    },
+    "eccc:CVAS": {
+      "shortName": "Ashcroft"
+    },
+    "eccc:CVBB": {
+      "shortName": "Delta Bog"
+    },
+    "eccc:CVBD": {
+      "shortName": "Bella Coola"
+    },
+    "eccc:CVBR": {
+      "shortName": "Burwash"
+    },
+    "eccc:CVCL": {
+      "shortName": "Cultus Lake"
+    },
+    "eccc:CVCW": {
+      "shortName": "Clearwate13"
+    },
+    "eccc:CVFJ": {
+      "shortName": "Ft Club"
+    },
+    "eccc:CVFN": {
+      "shortName": "Fort Nelson"
+    },
+    "eccc:CVGE": {
+      "shortName": "Golden Apt"
+    },
+    "eccc:CVHD": {
+      "shortName": "Port Hardy"
+    },
+    "eccc:CVKC": {
+      "shortName": "Kitimat Ave"
+    },
+    "eccc:CVKU": {
+      "shortName": "Kelowna"
+    },
+    "eccc:CVLY": {
+      "shortName": "Lytton"
+    },
+    "eccc:CVME": {
+      "shortName": "Merritt4"
+    },
+    "eccc:CVOC": {
+      "shortName": "Whistler2"
+    },
+    "eccc:CVOD": {
+      "shortName": "Callaghan"
+    },
+    "eccc:CVOM": {
+      "shortName": "Port Mellon"
+    },
+    "eccc:CVOO": {
+      "shortName": "North94"
+    },
+    "eccc:CVOP": {
+      "shortName": "Powell Riv"
+    },
+    "eccc:CVOQ": {
+      "shortName": "Qualicum"
+    },
+    "eccc:CVOU": {
+      "shortName": "Sechelt"
+    },
+    "eccc:CVPE": {
+      "shortName": "Hope Apt"
+    },
+    "eccc:CVPX": {
+      "shortName": "Prince Auto"
+    },
+    "eccc:CVQZ": {
+      "shortName": "Quesnel"
+    },
+    "eccc:CVRA": {
+      "shortName": "Revelstoke"
+    },
+    "eccc:CVSA": {
+      "shortName": "Saanichton"
+    },
+    "eccc:CVSJ": {
+      "shortName": "Ft St John"
+    },
+    "eccc:CVSL": {
+      "shortName": "Ootsa Skins"
+    },
+    "eccc:CVTF": {
+      "shortName": "Tsawwassen"
+    },
+    "eccc:CVTS": {
+      "shortName": "Saturna"
+    },
+    "eccc:CVVR": {
+      "shortName": "Vancouver14"
+    },
+    "eccc:CVXC": {
+      "shortName": "Cranbrook"
+    },
+    "eccc:CVXS": {
+      "shortName": "Prince Aut2"
+    },
+    "eccc:CVXY": {
+      "shortName": "Whitehorse2"
+    },
+    "eccc:CVYD": {
+      "shortName": "Smithers"
+    },
+    "eccc:CVZP": {
+      "shortName": "Sandspit"
+    },
+    "eccc:CVZY": {
+      "shortName": "Mackenzie2"
+    },
+    "eccc:CWAE": {
+      "shortName": "Whistler3"
+    },
+    "eccc:CWAF": {
+      "shortName": "Ile Rouge"
+    },
+    "eccc:CWAG": {
+      "shortName": "La Scie"
+    },
+    "eccc:CWAR": {
+      "shortName": "Argentia"
+    },
+    "eccc:CWAS": {
+      "shortName": "Pam Rocks"
+    },
+    "eccc:CWAV": {
+      "shortName": "Sundre A"
+    },
+    "eccc:CWAY": {
+      "shortName": "Mould Bay"
+    },
+    "eccc:CWBA": {
+      "shortName": "Barrage"
+    },
+    "eccc:CWBD": {
+      "shortName": "Indian Hea2"
+    },
+    "eccc:CWBJ": {
+      "shortName": "Inner"
+    },
+    "eccc:CWBK": {
+      "shortName": "Caribou Pt"
+    },
+    "eccc:CWBM": {
+      "shortName": "Beaverlodge"
+    },
+    "eccc:CWBO": {
+      "shortName": "Brooks6"
+    },
+    "eccc:CWBS": {
+      "shortName": "Lac Saint"
+    },
+    "eccc:CWBT": {
+      "shortName": "Longue-Poin"
+    },
+    "eccc:CWBU": {
+      "shortName": "Nipawin"
+    },
+    "eccc:CWBV": {
+      "shortName": "Beaver Is3"
+    },
+    "eccc:CWBY": {
+      "shortName": "Port41"
+    },
+    "eccc:CWBZ": {
+      "shortName": "St-Anicet 1"
+    },
+    "eccc:CWCF": {
+      "shortName": "Berens Riv"
+    },
+    "eccc:CWCH": {
+      "shortName": "Atikokan"
+    },
+    "eccc:CWCI": {
+      "shortName": "Caribou Is"
+    },
+    "eccc:CWCJ": {
+      "shortName": "Pukaskwa"
+    },
+    "eccc:CWCT": {
+      "shortName": "Coronation"
+    },
+    "eccc:CWDA": {
+      "shortName": "Englee"
+    },
+    "eccc:CWDC": {
+      "shortName": "Uranium"
+    },
+    "eccc:CWDE": {
+      "shortName": "Lac Benoit"
+    },
+    "eccc:CWDI": {
+      "shortName": "Badger4"
+    },
+    "eccc:CWDJ": {
+      "shortName": "Regina"
+    },
+    "eccc:CWDK": {
+      "shortName": "Claresholm"
+    },
+    "eccc:CWDM": {
+      "shortName": "Chevery"
+    },
+    "eccc:CWDO": {
+      "shortName": "Twillingate"
+    },
+    "eccc:CWDP": {
+      "shortName": "Manouane"
+    },
+    "eccc:CWDQ": {
+      "shortName": "La Tuque"
+    },
+    "eccc:CWDR": {
+      "shortName": "Discovery"
+    },
+    "eccc:CWDT": {
+      "shortName": "Chute"
+    },
+    "eccc:CWDU": {
+      "shortName": "Cop Upper"
+    },
+    "eccc:CWDV": {
+      "shortName": "Upsala"
+    },
+    "eccc:CWDW": {
+      "shortName": "St Anthony"
+    },
+    "eccc:CWDZ": {
+      "shortName": "Drumheller2"
+    },
+    "eccc:CWEA": {
+      "shortName": "Pinawa"
+    },
+    "eccc:CWEB": {
+      "shortName": "Estevan Pt"
+    },
+    "eccc:CWEC": {
+      "shortName": "Welcome Is"
+    },
+    "eccc:CWEE": {
+      "shortName": "Chamouchoua"
+    },
+    "eccc:CWEF": {
+      "shortName": "St Paul Is2"
+    },
+    "eccc:CWEH": {
+      "shortName": "Eastend"
+    },
+    "eccc:CWEI": {
+      "shortName": "Melita"
+    },
+    "eccc:CWEK": {
+      "shortName": "Grey Islet"
+    },
+    "eccc:CWEL": {
+      "shortName": "Entrance Is"
+    },
+    "eccc:CWEO": {
+      "shortName": "Lac Eon"
+    },
+    "eccc:CWEP": {
+      "shortName": "East Point2"
+    },
+    "eccc:CWEQ": {
+      "shortName": "Swan River"
+    },
+    "eccc:CWEU": {
+      "shortName": "Eureka15"
+    },
+    "eccc:CWEW": {
+      "shortName": "L'assomptio"
+    },
+    "eccc:CWEX": {
+      "shortName": "Emerson2"
+    },
+    "eccc:CWEZ": {
+      "shortName": "Saturna Is"
+    },
+    "eccc:CWFE": {
+      "shortName": "Elk Is Nat"
+    },
+    "eccc:CWFF": {
+      "shortName": "Melfort"
+    },
+    "eccc:CWFG": {
+      "shortName": "Sartine Is"
+    },
+    "eccc:CWFJ": {
+      "shortName": "Cardston"
+    },
+    "eccc:CWFO": {
+      "shortName": "Flin Flon"
+    },
+    "eccc:CWFP": {
+      "shortName": "Nain"
+    },
+    "eccc:CWFQ": {
+      "shortName": "Frelighsbur"
+    },
+    "eccc:CWFW": {
+      "shortName": "Baie3"
+    },
+    "eccc:CWFX": {
+      "shortName": "Colville Lk"
+    },
+    "eccc:CWFZ": {
+      "shortName": "Ft Reliance"
+    },
+    "eccc:CWGB": {
+      "shortName": "Ballenas Is"
+    },
+    "eccc:CWGD": {
+      "shortName": "Goderich"
+    },
+    "eccc:CWGF": {
+      "shortName": "Garden Riv"
+    },
+    "eccc:CWGH": {
+      "shortName": "Grenadier"
+    },
+    "eccc:CWGL": {
+      "shortName": "Lagoon City"
+    },
+    "eccc:CWGM": {
+      "shortName": "Waterton2"
+    },
+    "eccc:CWGN": {
+      "shortName": "Gretna3"
+    },
+    "eccc:CWGP": {
+      "shortName": "Pemberton"
+    },
+    "eccc:CWGR": {
+      "shortName": "Iles"
+    },
+    "eccc:CWGT": {
+      "shortName": "Sisters Is"
+    },
+    "eccc:CWGW": {
+      "shortName": "Sparwood"
+    },
+    "eccc:CWGX": {
+      "shortName": "Gillam"
+    },
+    "eccc:CWGY": {
+      "shortName": "Esther 1"
+    },
+    "eccc:CWGZ": {
+      "shortName": "Grise Fior2"
+    },
+    "eccc:CWHC": {
+      "shortName": "Vancouver15"
+    },
+    "eccc:CWHL": {
+      "shortName": "Holland11"
+    },
+    "eccc:CWHO": {
+      "shortName": "Hopedale"
+    },
+    "eccc:CWHQ": {
+      "shortName": "Deschambaul"
+    },
+    "eccc:CWHT": {
+      "shortName": "Haines4"
+    },
+    "eccc:CWHV": {
+      "shortName": "Beauceville"
+    },
+    "eccc:CWIC": {
+      "shortName": "Isachsen"
+    },
+    "eccc:CWID": {
+      "shortName": "Ft Providen"
+    },
+    "eccc:CWIG": {
+      "shortName": "Isle Grues"
+    },
+    "eccc:CWII": {
+      "shortName": "Victoria13"
+    },
+    "eccc:CWIJ": {
+      "shortName": "Lupin"
+    },
+    "eccc:CWIK": {
+      "shortName": "Broadview4"
+    },
+    "eccc:CWIP": {
+      "shortName": "Pointe2"
+    },
+    "eccc:CWIS": {
+      "shortName": "Charlevoix4"
+    },
+    "eccc:CWIT": {
+      "shortName": "Ste"
+    },
+    "eccc:CWIW": {
+      "shortName": "Watrous2"
+    },
+    "eccc:CWIX": {
+      "shortName": "Mistook"
+    },
+    "eccc:CWIZ": {
+      "shortName": "L'acadie"
+    },
+    "eccc:CWJB": {
+      "shortName": "Ste2"
+    },
+    "eccc:CWJC": {
+      "shortName": "Ennadai Lk"
+    },
+    "eccc:CWJD": {
+      "shortName": "Grand45"
+    },
+    "eccc:CWJH": {
+      "shortName": "Southend"
+    },
+    "eccc:CWJI": {
+      "shortName": "Assiniboia"
+    },
+    "eccc:CWJL": {
+      "shortName": "Fort Liard"
+    },
+    "eccc:CWJO": {
+      "shortName": "Jonquiere"
+    },
+    "eccc:CWJR": {
+      "shortName": "Creston8"
+    },
+    "eccc:CWJU": {
+      "shortName": "Langara Is"
+    },
+    "eccc:CWJV": {
+      "shortName": "Vernon Auto"
+    },
+    "eccc:CWJW": {
+      "shortName": "Jasper11"
+    },
+    "eccc:CWJX": {
+      "shortName": "Leader Apt"
+    },
+    "eccc:CWKA": {
+      "shortName": "Grief Point"
+    },
+    "eccc:CWKB": {
+      "shortName": "Crn Brook"
+    },
+    "eccc:CWKD": {
+      "shortName": "Bonnard 1"
+    },
+    "eccc:CWKF": {
+      "shortName": "Lillooet"
+    },
+    "eccc:CWKG": {
+      "shortName": "Kejimkujik"
+    },
+    "eccc:CWKK": {
+      "shortName": "Little53"
+    },
+    "eccc:CWKO": {
+      "shortName": "Rockglen"
+    },
+    "eccc:CWKV": {
+      "shortName": "Hope Slide"
+    },
+    "eccc:CWKX": {
+      "shortName": "Dease Lake"
+    },
+    "eccc:CWLB": {
+      "shortName": "Lk La Biche"
+    },
+    "eccc:CWLC": {
+      "shortName": "Lucy"
+    },
+    "eccc:CWLE": {
+      "shortName": "Lucky Lake"
+    },
+    "eccc:CWLF": {
+      "shortName": "Lansdowne"
+    },
+    "eccc:CWLG": {
+      "shortName": "Little54"
+    },
+    "eccc:CWLJ": {
+      "shortName": "Meadow Lak2"
+    },
+    "eccc:CWLM": {
+      "shortName": "Victoria14"
+    },
+    "eccc:CWLP": {
+      "shortName": "Herbert Is"
+    },
+    "eccc:CWLS": {
+      "shortName": "Mt Forest"
+    },
+    "eccc:CWLV": {
+      "shortName": "Waskesiu Lk"
+    },
+    "eccc:CWLY": {
+      "shortName": "Lytton2"
+    },
+    "eccc:CWME": {
+      "shortName": "Cathedral8"
+    },
+    "eccc:CWMI": {
+      "shortName": "Miscou Is"
+    },
+    "eccc:CWMJ": {
+      "shortName": "Maniwaki"
+    },
+    "eccc:CWMM": {
+      "shortName": "Pitt"
+    },
+    "eccc:CWMQ": {
+      "shortName": "Maple Creek"
+    },
+    "eccc:CWMT": {
+      "shortName": "Whati"
+    },
+    "eccc:CWMX": {
+      "shortName": "Mildred Lk"
+    },
+    "eccc:CWMZ": {
+      "shortName": "Western Is"
+    },
+    "eccc:CWNC": {
+      "shortName": "Cobourg"
+    },
+    "eccc:CWNE": {
+      "shortName": "North Cape"
+    },
+    "eccc:CWNH": {
+      "shortName": "Riviere"
+    },
+    "eccc:CWNK": {
+      "shortName": "Carman Of M"
+    },
+    "eccc:CWNM": {
+      "shortName": "Nelson10"
+    },
+    "eccc:CWNO": {
+      "shortName": "Pink Mtn"
+    },
+    "eccc:CWNP": {
+      "shortName": "Nakusp Apt"
+    },
+    "eccc:CWNQ": {
+      "shortName": "Nicolet"
+    },
+    "eccc:CWNR": {
+      "shortName": "Nakiska"
+    },
+    "eccc:CWNS": {
+      "shortName": "Northeast12"
+    },
+    "eccc:CWNV": {
+      "shortName": "Macmillan"
+    },
+    "eccc:CWNZ": {
+      "shortName": "Nagagami"
+    },
+    "eccc:CWOC": {
+      "shortName": "New 1"
+    },
+    "eccc:CWOD": {
+      "shortName": "Normandin"
+    },
+    "eccc:CWOE": {
+      "shortName": "Onefour"
+    },
+    "eccc:CWOI": {
+      "shortName": "Ivvavik"
+    },
+    "eccc:CWOJ": {
+      "shortName": "Oak Marine"
+    },
+    "eccc:CWOK": {
+      "shortName": "Elbow"
+    },
+    "eccc:CWON": {
+      "shortName": "Dawson7"
+    },
+    "eccc:CWOO": {
+      "shortName": "Mccreary"
+    },
+    "eccc:CWOY": {
+      "shortName": "Wynyard"
+    },
+    "eccc:CWPA": {
+      "shortName": "Hendrickson"
+    },
+    "eccc:CWPC": {
+      "shortName": "Port42"
+    },
+    "eccc:CWPD": {
+      "shortName": "L'etape"
+    },
+    "eccc:CWPE": {
+      "shortName": "Pt Lepreau"
+    },
+    "eccc:CWPF": {
+      "shortName": "Esquimalt"
+    },
+    "eccc:CWPG": {
+      "shortName": "Portage4"
+    },
+    "eccc:CWPK": {
+      "shortName": "Parent2"
+    },
+    "eccc:CWPL": {
+      "shortName": "Pickle Lake"
+    },
+    "eccc:CWPN": {
+      "shortName": "Pemberton2"
+    },
+    "eccc:CWPO": {
+      "shortName": "Pilot Mound"
+    },
+    "eccc:CWPR": {
+      "shortName": "Princeton13"
+    },
+    "eccc:CWPS": {
+      "shortName": "Long Point"
+    },
+    "eccc:CWPU": {
+      "shortName": "Puntzi Mtn"
+    },
+    "eccc:CWPZ": {
+      "shortName": "Burns9"
+    },
+    "eccc:CWQB": {
+      "shortName": "Quebec Apt"
+    },
+    "eccc:CWQC": {
+      "shortName": "Port43"
+    },
+    "eccc:CWQD": {
+      "shortName": "Pointe3"
+    },
+    "eccc:CWQF": {
+      "shortName": "Rabbit"
+    },
+    "eccc:CWQH": {
+      "shortName": "Lennoxville"
+    },
+    "eccc:CWQK": {
+      "shortName": "Race Rocks"
+    },
+    "eccc:CWQL": {
+      "shortName": "Lethbridge"
+    },
+    "eccc:CWQM": {
+      "shortName": "Cap"
+    },
+    "eccc:CWQO": {
+      "shortName": "Ile2"
+    },
+    "eccc:CWQP": {
+      "shortName": "Point Petre"
+    },
+    "eccc:CWQQ": {
+      "shortName": "Lacombe 2"
+    },
+    "eccc:CWQR": {
+      "shortName": "Ile3"
+    },
+    "eccc:CWQS": {
+      "shortName": "Kindakun"
+    },
+    "eccc:CWQV": {
+      "shortName": "Pointe4"
+    },
+    "eccc:CWQW": {
+      "shortName": "Cape22"
+    },
+    "eccc:CWQY": {
+      "shortName": "Hanbury Riv"
+    },
+    "eccc:CWRA": {
+      "shortName": "Cape Race"
+    },
+    "eccc:CWRD": {
+      "shortName": "Red Earth"
+    },
+    "eccc:CWRJ": {
+      "shortName": "Rosetown"
+    },
+    "eccc:CWRK": {
+      "shortName": "Bancroft"
+    },
+    "eccc:CWRM": {
+      "shortName": "Rocky House"
+    },
+    "eccc:CWRN": {
+      "shortName": "Hart Island"
+    },
+    "eccc:CWRO": {
+      "shortName": "Rose Spit"
+    },
+    "eccc:CWRR": {
+      "shortName": "Rock River"
+    },
+    "eccc:CWRT": {
+      "shortName": "Crowsnest"
+    },
+    "eccc:CWRU": {
+      "shortName": "Solander Is"
+    },
+    "eccc:CWRV": {
+      "shortName": "Camrose"
+    },
+    "eccc:CWRY": {
+      "shortName": "Milk River2"
+    },
+    "eccc:CWRZ": {
+      "shortName": "Cap-D'espoi"
+    },
+    "eccc:CWSB": {
+      "shortName": "Pt Atkinson"
+    },
+    "eccc:CWSD": {
+      "shortName": "Summerside"
+    },
+    "eccc:CWSF": {
+      "shortName": "Cap-Madelei"
+    },
+    "eccc:CWSG": {
+      "shortName": "Cap2"
+    },
+    "eccc:CWSK": {
+      "shortName": "Squamish"
+    },
+    "eccc:CWSL": {
+      "shortName": "Salmon Arm"
+    },
+    "eccc:CWSN": {
+      "shortName": "London5"
+    },
+    "eccc:CWSQ": {
+      "shortName": "Nangmagvik"
+    },
+    "eccc:CWSR": {
+      "shortName": "Spiritwood"
+    },
+    "eccc:CWSS": {
+      "shortName": "St Stephen"
+    },
+    "eccc:CWST": {
+      "shortName": "La Pocatier"
+    },
+    "eccc:CWSU": {
+      "shortName": "Sprague2"
+    },
+    "eccc:CWSV": {
+      "shortName": "Blue River3"
+    },
+    "eccc:CWSW": {
+      "shortName": "Sparwood2"
+    },
+    "eccc:CWSY": {
+      "shortName": "Sachs Hbr"
+    },
+    "eccc:CWSZ": {
+      "shortName": "Fisher Br"
+    },
+    "eccc:CWTA": {
+      "shortName": "Mctavish"
+    },
+    "eccc:CWTD": {
+      "shortName": "Robertson3"
+    },
+    "eccc:CWTE": {
+      "shortName": "Sambaa K'e"
+    },
+    "eccc:CWTG": {
+      "shortName": "Pointe5"
+    },
+    "eccc:CWTH": {
+      "shortName": "Tetsa River"
+    },
+    "eccc:CWTM": {
+      "shortName": "Marticot Is"
+    },
+    "eccc:CWTN": {
+      "shortName": "Cap-Tourmen"
+    },
+    "eccc:CWTQ": {
+      "shortName": "Montreal"
+    },
+    "eccc:CWTS": {
+      "shortName": "Scott4"
+    },
+    "eccc:CWTT": {
+      "shortName": "Lk Memphrem"
+    },
+    "eccc:CWTX": {
+      "shortName": "Royal Is"
+    },
+    "eccc:CWTY": {
+      "shortName": "Trois2"
+    },
+    "eccc:CWUK": {
+      "shortName": "Chapais"
+    },
+    "eccc:CWUM": {
+      "shortName": "Faro"
+    },
+    "eccc:CWUS": {
+      "shortName": "Summerland"
+    },
+    "eccc:CWUT": {
+      "shortName": "Shoal Lake"
+    },
+    "eccc:CWUX": {
+      "shortName": "La Baie"
+    },
+    "eccc:CWUY": {
+      "shortName": "Rouyn"
+    },
+    "eccc:CWVC": {
+      "shortName": "Swift"
+    },
+    "eccc:CWVF": {
+      "shortName": "Sandheads"
+    },
+    "eccc:CWVI": {
+      "shortName": "Vegreville"
+    },
+    "eccc:CWVN": {
+      "shortName": "Val"
+    },
+    "eccc:CWVP": {
+      "shortName": "Cypress Hl"
+    },
+    "eccc:CWVQ": {
+      "shortName": "Ste-Anne-De"
+    },
+    "eccc:CWVT": {
+      "shortName": "Buffalo21"
+    },
+    "eccc:CWVU": {
+      "shortName": "Brier Is"
+    },
+    "eccc:CWVW": {
+      "shortName": "Grates Cove"
+    },
+    "eccc:CWWA": {
+      "shortName": "West85"
+    },
+    "eccc:CWWB": {
+      "shortName": "Burlingto21"
+    },
+    "eccc:CWWC": {
+      "shortName": "Collins Bay"
+    },
+    "eccc:CWWE": {
+      "shortName": "Western10"
+    },
+    "eccc:CWWF": {
+      "shortName": "Weyburn"
+    },
+    "eccc:CWWK": {
+      "shortName": "White Rock4"
+    },
+    "eccc:CWWL": {
+      "shortName": "Bonilla Is"
+    },
+    "eccc:CWWN": {
+      "shortName": "Peawanuck"
+    },
+    "eccc:CWWO": {
+      "shortName": "Willow 1"
+    },
+    "eccc:CWWP": {
+      "shortName": "Wasagaming"
+    },
+    "eccc:CWWQ": {
+      "shortName": "Muncho Lake"
+    },
+    "eccc:CWWS": {
+      "shortName": "George Is"
+    },
+    "eccc:CWWZ": {
+      "shortName": "Port Weller"
+    },
+    "eccc:CWXA": {
+      "shortName": "Bow Valley"
+    },
+    "eccc:CWXB": {
+      "shortName": "Roblin"
+    },
+    "eccc:CWXC": {
+      "shortName": "Onatchiway"
+    },
+    "eccc:CWXG": {
+      "shortName": "Last Mtn"
+    },
+    "eccc:CWXI": {
+      "shortName": "Ferolle Pt"
+    },
+    "eccc:CWXL": {
+      "shortName": "Bow Island"
+    },
+    "eccc:CWXN": {
+      "shortName": "Stavely"
+    },
+    "eccc:CWXP": {
+      "shortName": "Pangnirtung"
+    },
+    "eccc:CWXS": {
+      "shortName": "Bas"
+    },
+    "eccc:CWYE": {
+      "shortName": "Outlook"
+    },
+    "eccc:CWYF": {
+      "shortName": "Thomsen Riv"
+    },
+    "eccc:CWYH": {
+      "shortName": "Gameti"
+    },
+    "eccc:CWYI": {
+      "shortName": "Pools Is"
+    },
+    "eccc:CWYJ": {
+      "shortName": "Victoria15"
+    },
+    "eccc:CWYL": {
+      "shortName": "Yoho Park"
+    },
+    "eccc:CWYQ": {
+      "shortName": "Pointe6"
+    },
+    "eccc:CWYW": {
+      "shortName": "Armstrong4"
+    },
+    "eccc:CWYY": {
+      "shortName": "Osoyoos"
+    },
+    "eccc:CWZA": {
+      "shortName": "Agassiz4"
+    },
+    "eccc:CWZE": {
+      "shortName": "Carberry2"
+    },
+    "eccc:CWZG": {
+      "shortName": "Banff"
+    },
+    "eccc:CWZL": {
+      "shortName": "Cumshewa Is"
+    },
+    "eccc:CWZN": {
+      "shortName": "Sagona Is"
+    },
+    "eccc:CWZO": {
+      "shortName": "Kelp Reefs"
+    },
+    "eccc:CWZQ": {
+      "shortName": "Grand Etang"
+    },
+    "eccc:CWZR": {
+      "shortName": "Margaret Lk"
+    },
+    "eccc:CWZT": {
+      "shortName": "Dauphin"
+    },
+    "eccc:CWZU": {
+      "shortName": "Shearwater2"
+    },
+    "eccc:CWZV": {
+      "shortName": "Cape James"
+    },
+    "eccc:CWZW": {
+      "shortName": "Teslin"
+    },
+    "eccc:CWZZ": {
+      "shortName": "Saglek"
+    },
+    "eccc:CXAR": {
+      "shortName": "Arviat"
+    },
+    "eccc:CXAT": {
+      "shortName": "Arctic Bay"
+    },
+    "eccc:CXBD": {
+      "shortName": "Barrhead"
+    },
+    "eccc:CXBI": {
+      "shortName": "Barrie"
+    },
+    "eccc:CXBK": {
+      "shortName": "Bratt's Lk"
+    },
+    "eccc:CXBL": {
+      "shortName": "Baker Lake"
+    },
+    "eccc:CXBO": {
+      "shortName": "Beauport"
+    },
+    "eccc:CXBQ": {
+      "shortName": "Tadoule Lk"
+    },
+    "eccc:CXCA": {
+      "shortName": "Cameron Fls"
+    },
+    "eccc:CXCK": {
+      "shortName": "Carmacks"
+    },
+    "eccc:CXCM": {
+      "shortName": "Cambridge18"
+    },
+    "eccc:CXDE": {
+      "shortName": "Deline"
+    },
+    "eccc:CXDI": {
+      "shortName": "Delhi3"
+    },
+    "eccc:CXDK": {
+      "shortName": "Deadmen Vly"
+    },
+    "eccc:CXDW": {
+      "shortName": "Deerwood3"
+    },
+    "eccc:CXEA": {
+      "shortName": "Ear Falls"
+    },
+    "eccc:CXEC": {
+      "shortName": "Edmonton2"
+    },
+    "eccc:CXEG": {
+      "shortName": "Edmonton3"
+    },
+    "eccc:CXEL": {
+      "shortName": "Egg Island"
+    },
+    "eccc:CXET": {
+      "shortName": "Egbert"
+    },
+    "eccc:CXFA": {
+      "shortName": "Fanny Is"
+    },
+    "eccc:CXFB": {
+      "shortName": "Iqaluit"
+    },
+    "eccc:CXFV": {
+      "shortName": "Ft Vermilio"
+    },
+    "eccc:CXGD": {
+      "shortName": "Gander Apt"
+    },
+    "eccc:CXGH": {
+      "shortName": "Gimli Hbr"
+    },
+    "eccc:CXGM": {
+      "shortName": "Grand Sar"
+    },
+    "eccc:CXHA": {
+      "shortName": "Harrow Auto"
+    },
+    "eccc:CXHI": {
+      "shortName": "Ulukhaktok"
+    },
+    "eccc:CXHM": {
+      "shortName": "Hamilton20"
+    },
+    "eccc:CXIB": {
+      "shortName": "Ingonish"
+    },
+    "eccc:CXKA": {
+      "shortName": "Kapuskasing"
+    },
+    "eccc:CXKE": {
+      "shortName": "Kemptville"
+    },
+    "eccc:CXKI": {
+      "shortName": "Kirkland Lk"
+    },
+    "eccc:CXKT": {
+      "shortName": "Kentville"
+    },
+    "eccc:CXLB": {
+      "shortName": "Lunenburg2"
+    },
+    "eccc:CXLL": {
+      "shortName": "Lindberg"
+    },
+    "eccc:CXLT": {
+      "shortName": "Laterriere"
+    },
+    "eccc:CXMD": {
+      "shortName": "Morden"
+    },
+    "eccc:CXMI": {
+      "shortName": "Mcnabs Is"
+    },
+    "eccc:CXMM": {
+      "shortName": "Ft Mcmurray"
+    },
+    "eccc:CXMW": {
+      "shortName": "Medicine9"
+    },
+    "eccc:CXMY": {
+      "shortName": "Malay Falls"
+    },
+    "eccc:CXND": {
+      "shortName": "Nordegg"
+    },
+    "eccc:CXNM": {
+      "shortName": "North Mtn2"
+    },
+    "eccc:CXNP": {
+      "shortName": "Nappan Auto"
+    },
+    "eccc:CXOA": {
+      "shortName": "Ottawa3"
+    },
+    "eccc:CXOX": {
+      "shortName": "La Ronge"
+    },
+    "eccc:CXPC": {
+      "shortName": "Parry Ccg"
+    },
+    "eccc:CXPS": {
+      "shortName": "Edmonton4"
+    },
+    "eccc:CXPT": {
+      "shortName": "Point Pelee"
+    },
+    "eccc:CXQH": {
+      "shortName": "Watson Lake"
+    },
+    "eccc:CXRB": {
+      "shortName": "Resolute"
+    },
+    "eccc:CXRG": {
+      "shortName": "Ridgetown"
+    },
+    "eccc:CXRH": {
+      "shortName": "Berry Hill"
+    },
+    "eccc:CXSE": {
+      "shortName": "Stefansson"
+    },
+    "eccc:CXSH": {
+      "shortName": "Shawinigan"
+    },
+    "eccc:CXTD": {
+      "shortName": "Tracadie"
+    },
+    "eccc:CXTL": {
+      "shortName": "Tatlayoko"
+    },
+    "eccc:CXTN": {
+      "shortName": "Tuktut"
+    },
+    "eccc:CXTO": {
+      "shortName": "Toronto2"
+    },
+    "eccc:CXTP": {
+      "shortName": "Terra Nat"
+    },
+    "eccc:CXTV": {
+      "shortName": "Trail Vly"
+    },
+    "eccc:CXUX": {
+      "shortName": "Sanirajak"
+    },
+    "eccc:CXVN": {
+      "shortName": "Vineland3"
+    },
+    "eccc:CXWB": {
+      "shortName": "Wager Bay"
+    },
+    "eccc:CXWF": {
+      "shortName": "Warfield"
+    },
+    "eccc:CXWG": {
+      "shortName": "Winnipeg"
+    },
+    "eccc:CXWN": {
+      "shortName": "Winnipeg2"
+    },
+    "eccc:CXYH": {
+      "shortName": "Yohin"
+    },
+    "eccc:CXZC": {
+      "shortName": "Moosonee"
+    },
+    "eccc:CXZV": {
+      "shortName": "Sept"
+    },
+    "eccc:CYAB": {
+      "shortName": "Arctic Bay2"
+    },
+    "eccc:CYAH": {
+      "shortName": "La Grande 4"
+    },
+    "eccc:CYAM": {
+      "shortName": "Sault Mari3"
+    },
+    "eccc:CYAS": {
+      "shortName": "Kangirsuk"
+    },
+    "eccc:CYAT": {
+      "shortName": "Attawapiska"
+    },
+    "eccc:CYAV": {
+      "shortName": "Winnipeg3"
+    },
+    "eccc:CYAW": {
+      "shortName": "Shearwater3"
+    },
+    "eccc:CYAY": {
+      "shortName": "St. Anthony"
+    },
+    "eccc:CYAZ": {
+      "shortName": "Tofino"
+    },
+    "eccc:CYBB": {
+      "shortName": "Kugaaruk2"
+    },
+    "eccc:CYBC": {
+      "shortName": "Baie4"
+    },
+    "eccc:CYBD": {
+      "shortName": "Bella Cool2"
+    },
+    "eccc:CYBG": {
+      "shortName": "Bagotville2"
+    },
+    "eccc:CYBK": {
+      "shortName": "Baker Lake2"
+    },
+    "eccc:CYBL": {
+      "shortName": "Campbell9"
+    },
+    "eccc:CYBQ": {
+      "shortName": "Tadoule Lk2"
+    },
+    "eccc:CYBR": {
+      "shortName": "Brandon Apt"
+    },
+    "eccc:CYBU": {
+      "shortName": "Nipawin2"
+    },
+    "eccc:CYBV": {
+      "shortName": "Berens Riv2"
+    },
+    "eccc:CYBW": {
+      "shortName": "Calgary2"
+    },
+    "eccc:CYBX": {
+      "shortName": "Lourdes-De"
+    },
+    "eccc:CYCA": {
+      "shortName": "Cartwright2"
+    },
+    "eccc:CYCB": {
+      "shortName": "Cambridge19"
+    },
+    "eccc:CYCD": {
+      "shortName": "Nanaimo"
+    },
+    "eccc:CYCG": {
+      "shortName": "Castlegar"
+    },
+    "eccc:CYCK": {
+      "shortName": "Chatham7"
+    },
+    "eccc:CYCO": {
+      "shortName": "Kugluktuk2"
+    },
+    "eccc:CYCP": {
+      "shortName": "Blue River4"
+    },
+    "eccc:CYCQ": {
+      "shortName": "Chetwynd"
+    },
+    "eccc:CYCS": {
+      "shortName": "Chesterfl11"
+    },
+    "eccc:CYCX": {
+      "shortName": "Gagetown"
+    },
+    "eccc:CYCY": {
+      "shortName": "Clyde River"
+    },
+    "eccc:CYDA": {
+      "shortName": "Dawson City"
+    },
+    "eccc:CYDB": {
+      "shortName": "Burwash2"
+    },
+    "eccc:CYDC": {
+      "shortName": "Princeton14"
+    },
+    "eccc:CYDF": {
+      "shortName": "Deer Lake2"
+    },
+    "eccc:CYDL": {
+      "shortName": "Dease Lake2"
+    },
+    "eccc:CYDN": {
+      "shortName": "Dauphin Ba"
+    },
+    "eccc:CYDP": {
+      "shortName": "Nain2"
+    },
+    "eccc:CYDQ": {
+      "shortName": "Dawson Crk"
+    },
+    "eccc:CYED": {
+      "shortName": "Edmonton5"
+    },
+    "eccc:CYEG": {
+      "shortName": "Edmonton6"
+    },
+    "eccc:CYEK": {
+      "shortName": "Arviat2"
+    },
+    "eccc:CYEN": {
+      "shortName": "Estevan2"
+    },
+    "eccc:CYER": {
+      "shortName": "Fort Severn"
+    },
+    "eccc:CYET": {
+      "shortName": "Edson"
+    },
+    "eccc:CYEV": {
+      "shortName": "Inuvik"
+    },
+    "eccc:CYFB": {
+      "shortName": "Iqaluit2"
+    },
+    "eccc:CYFC": {
+      "shortName": "Fredericto2"
+    },
+    "eccc:CYFO": {
+      "shortName": "Flin Flon2"
+    },
+    "eccc:CYFR": {
+      "shortName": "Ft Resoluti"
+    },
+    "eccc:CYFS": {
+      "shortName": "Ft Simpson"
+    },
+    "eccc:CYFT": {
+      "shortName": "Makkovik"
+    },
+    "eccc:CYGH": {
+      "shortName": "Ft Hope"
+    },
+    "eccc:CYGK": {
+      "shortName": "Kingston15"
+    },
+    "eccc:CYGL": {
+      "shortName": "La Grande5"
+    },
+    "eccc:CYGP": {
+      "shortName": "Gaspe"
+    },
+    "eccc:CYGQ": {
+      "shortName": "Geraldton2"
+    },
+    "eccc:CYGR": {
+      "shortName": "Iles-De-La"
+    },
+    "eccc:CYGT": {
+      "shortName": "Igloolik"
+    },
+    "eccc:CYGV": {
+      "shortName": "Havre St"
+    },
+    "eccc:CYGW": {
+      "shortName": "Kuujjuarap2"
+    },
+    "eccc:CYGX": {
+      "shortName": "Gillam2"
+    },
+    "eccc:CYHA": {
+      "shortName": "Quaqtaq"
+    },
+    "eccc:CYHC": {
+      "shortName": "Vancouver16"
+    },
+    "eccc:CYHD": {
+      "shortName": "Dryden Reg"
+    },
+    "eccc:CYHE": {
+      "shortName": "Hope5"
+    },
+    "eccc:CYHI": {
+      "shortName": "Ulukhaktok2"
+    },
+    "eccc:CYHK": {
+      "shortName": "Gjoa Haven"
+    },
+    "eccc:CYHM": {
+      "shortName": "Hamilton21"
+    },
+    "eccc:CYHU": {
+      "shortName": "Montreal2"
+    },
+    "eccc:CYHY": {
+      "shortName": "Hay River2"
+    },
+    "eccc:CYHZ": {
+      "shortName": "Halifax Apt"
+    },
+    "eccc:CYIK": {
+      "shortName": "Ivujivik"
+    },
+    "eccc:CYIN": {
+      "shortName": "Bleibler"
+    },
+    "eccc:CYIO": {
+      "shortName": "Pond Inlet2"
+    },
+    "eccc:CYIV": {
+      "shortName": "Island Lak2"
+    },
+    "eccc:CYJF": {
+      "shortName": "Fort Liard2"
+    },
+    "eccc:CYJN": {
+      "shortName": "St. Jean"
+    },
+    "eccc:CYKA": {
+      "shortName": "Kamloops"
+    },
+    "eccc:CYKD": {
+      "shortName": "Aklavik"
+    },
+    "eccc:CYKF": {
+      "shortName": "Waterloo8"
+    },
+    "eccc:CYKG": {
+      "shortName": "Kangiqsujua"
+    },
+    "eccc:CYKJ": {
+      "shortName": "Key Lake2"
+    },
+    "eccc:CYKL": {
+      "shortName": "Scheffervi2"
+    },
+    "eccc:CYKO": {
+      "shortName": "Akulivik"
+    },
+    "eccc:CYKP": {
+      "shortName": "Ogoki Post2"
+    },
+    "eccc:CYKQ": {
+      "shortName": "Waskaganish"
+    },
+    "eccc:CYKY": {
+      "shortName": "Kindersley2"
+    },
+    "eccc:CYLA": {
+      "shortName": "Aupaluk"
+    },
+    "eccc:CYLC": {
+      "shortName": "Kimmirut"
+    },
+    "eccc:CYLD": {
+      "shortName": "Chapleau2"
+    },
+    "eccc:CYLH": {
+      "shortName": "Lansdowne2"
+    },
+    "eccc:CYLJ": {
+      "shortName": "Meadow Lak3"
+    },
+    "eccc:CYLK": {
+      "shortName": "Lutselk'e"
+    },
+    "eccc:CYLL": {
+      "shortName": "Lloydminste"
+    },
+    "eccc:CYLT": {
+      "shortName": "Alert"
+    },
+    "eccc:CYLU": {
+      "shortName": "Kangiqsualu"
+    },
+    "eccc:CYLW": {
+      "shortName": "Kelowna2"
+    },
+    "eccc:CYMA": {
+      "shortName": "Mayo2"
+    },
+    "eccc:CYMH": {
+      "shortName": "Mary's Hbr"
+    },
+    "eccc:CYMJ": {
+      "shortName": "Moose Jaw"
+    },
+    "eccc:CYMM": {
+      "shortName": "Ft Mcmurra2"
+    },
+    "eccc:CYMO": {
+      "shortName": "Moosonee2"
+    },
+    "eccc:CYMT": {
+      "shortName": "Chapais2"
+    },
+    "eccc:CYMU": {
+      "shortName": "Umiujaq"
+    },
+    "eccc:CYMX": {
+      "shortName": "Montreal3"
+    },
+    "eccc:CYNA": {
+      "shortName": "Natashquan2"
+    },
+    "eccc:CYNC": {
+      "shortName": "Wemindji"
+    },
+    "eccc:CYND": {
+      "shortName": "Ottawa4"
+    },
+    "eccc:CYNE": {
+      "shortName": "Norway4"
+    },
+    "eccc:CYNJ": {
+      "shortName": "Langley Reg"
+    },
+    "eccc:CYNM": {
+      "shortName": "Matagami2"
+    },
+    "eccc:CYOC": {
+      "shortName": "Old Crow"
+    },
+    "eccc:CYOD": {
+      "shortName": "Cold Lake"
+    },
+    "eccc:CYOJ": {
+      "shortName": "High Level3"
+    },
+    "eccc:CYOO": {
+      "shortName": "Oshawa Apt"
+    },
+    "eccc:CYOW": {
+      "shortName": "Ottawa5"
+    },
+    "eccc:CYOY": {
+      "shortName": "Valcartier"
+    },
+    "eccc:CYPA": {
+      "shortName": "Prince5"
+    },
+    "eccc:CYPC": {
+      "shortName": "Paulatuk"
+    },
+    "eccc:CYPD": {
+      "shortName": "Port44"
+    },
+    "eccc:CYPE": {
+      "shortName": "Peace River"
+    },
+    "eccc:CYPG": {
+      "shortName": "Portage5"
+    },
+    "eccc:CYPH": {
+      "shortName": "Inukjuak2"
+    },
+    "eccc:CYPK": {
+      "shortName": "Pitt2"
+    },
+    "eccc:CYPL": {
+      "shortName": "Pickle Lak2"
+    },
+    "eccc:CYPO": {
+      "shortName": "Peawanuck2"
+    },
+    "eccc:CYPQ": {
+      "shortName": "Peterborou2"
+    },
+    "eccc:CYPR": {
+      "shortName": "Prince6"
+    },
+    "eccc:CYPW": {
+      "shortName": "Powell Riv2"
+    },
+    "eccc:CYPX": {
+      "shortName": "Puvirnituq"
+    },
+    "eccc:CYPY": {
+      "shortName": "Ft Chipewy2"
+    },
+    "eccc:CYQA": {
+      "shortName": "Muskoka"
+    },
+    "eccc:CYQB": {
+      "shortName": "Quebec"
+    },
+    "eccc:CYQD": {
+      "shortName": "The Pas2"
+    },
+    "eccc:CYQF": {
+      "shortName": "Red Reg"
+    },
+    "eccc:CYQG": {
+      "shortName": "Windsor11"
+    },
+    "eccc:CYQH": {
+      "shortName": "Watson Lak2"
+    },
+    "eccc:CYQI": {
+      "shortName": "Yarmouth3"
+    },
+    "eccc:CYQK": {
+      "shortName": "Kenora2"
+    },
+    "eccc:CYQL": {
+      "shortName": "Lethbridge2"
+    },
+    "eccc:CYQM": {
+      "shortName": "Moncton"
+    },
+    "eccc:CYQQ": {
+      "shortName": "Comox"
+    },
+    "eccc:CYQR": {
+      "shortName": "Regina Intl"
+    },
+    "eccc:CYQT": {
+      "shortName": "Thunder Ba3"
+    },
+    "eccc:CYQU": {
+      "shortName": "Grande"
+    },
+    "eccc:CYQV": {
+      "shortName": "Yorkton2"
+    },
+    "eccc:CYQW": {
+      "shortName": "North95"
+    },
+    "eccc:CYQX": {
+      "shortName": "Gander Intl"
+    },
+    "eccc:CYQY": {
+      "shortName": "Sydney3"
+    },
+    "eccc:CYQZ": {
+      "shortName": "Quesnel2"
+    },
+    "eccc:CYRA": {
+      "shortName": "Gameti2"
+    },
+    "eccc:CYRB": {
+      "shortName": "Resolute2"
+    },
+    "eccc:CYRC": {
+      "shortName": "Chicoutimi"
+    },
+    "eccc:CYRJ": {
+      "shortName": "Roberval"
+    },
+    "eccc:CYRL": {
+      "shortName": "Red Lake4"
+    },
+    "eccc:CYRQ": {
+      "shortName": "Trois3"
+    },
+    "eccc:CYRT": {
+      "shortName": "Rankin"
+    },
+    "eccc:CYRV": {
+      "shortName": "Revelstoke2"
+    },
+    "eccc:CYSB": {
+      "shortName": "Sudbury3"
+    },
+    "eccc:CYSC": {
+      "shortName": "Sherbrooke"
+    },
+    "eccc:CYSF": {
+      "shortName": "Stony2"
+    },
+    "eccc:CYSJ": {
+      "shortName": "Saint John"
+    },
+    "eccc:CYSK": {
+      "shortName": "Sanikiluaq2"
+    },
+    "eccc:CYSM": {
+      "shortName": "Fort Smith4"
+    },
+    "eccc:CYSN": {
+      "shortName": "St.9"
+    },
+    "eccc:CYSP": {
+      "shortName": "Marathon6"
+    },
+    "eccc:CYSY": {
+      "shortName": "Sachs"
+    },
+    "eccc:CYTE": {
+      "shortName": "Kinngait2"
+    },
+    "eccc:CYTH": {
+      "shortName": "Thompson13"
+    },
+    "eccc:CYTL": {
+      "shortName": "Big Trout2"
+    },
+    "eccc:CYTQ": {
+      "shortName": "Tasiujaq"
+    },
+    "eccc:CYTR": {
+      "shortName": "Trenton15"
+    },
+    "eccc:CYTS": {
+      "shortName": "Timmins2"
+    },
+    "eccc:CYTZ": {
+      "shortName": "Billy"
+    },
+    "eccc:CYUB": {
+      "shortName": "Tuktoyaktuk"
+    },
+    "eccc:CYUL": {
+      "shortName": "Montreal4"
+    },
+    "eccc:CYUT": {
+      "shortName": "Naujaat"
+    },
+    "eccc:CYUX": {
+      "shortName": "Sanirajak2"
+    },
+    "eccc:CYUY": {
+      "shortName": "Rouyn2"
+    },
+    "eccc:CYVC": {
+      "shortName": "La Ronge2"
+    },
+    "eccc:CYVM": {
+      "shortName": "Qikiqtarjua"
+    },
+    "eccc:CYVP": {
+      "shortName": "Kuujjuaq"
+    },
+    "eccc:CYVQ": {
+      "shortName": "Norman7"
+    },
+    "eccc:CYVR": {
+      "shortName": "Vancouver17"
+    },
+    "eccc:CYVT": {
+      "shortName": "Buffalo22"
+    },
+    "eccc:CYVV": {
+      "shortName": "Wiarton"
+    },
+    "eccc:CYWA": {
+      "shortName": "Petawawa2"
+    },
+    "eccc:CYWE": {
+      "shortName": "Wekweeti"
+    },
+    "eccc:CYWG": {
+      "shortName": "Winnipeg4"
+    },
+    "eccc:CYWH": {
+      "shortName": "Victoria16"
+    },
+    "eccc:CYWJ": {
+      "shortName": "Deline2"
+    },
+    "eccc:CYWK": {
+      "shortName": "Wabush"
+    },
+    "eccc:CYWL": {
+      "shortName": "Williams Lk"
+    },
+    "eccc:CYWY": {
+      "shortName": "Wrigley"
+    },
+    "eccc:CYXC": {
+      "shortName": "Cranbrook2"
+    },
+    "eccc:CYXE": {
+      "shortName": "Saskatoon2"
+    },
+    "eccc:CYXH": {
+      "shortName": "Medicine10"
+    },
+    "eccc:CYXJ": {
+      "shortName": "Ft St. John"
+    },
+    "eccc:CYXL": {
+      "shortName": "Sioux4"
+    },
+    "eccc:CYXN": {
+      "shortName": "Whale Cove"
+    },
+    "eccc:CYXP": {
+      "shortName": "Pangnirtun2"
+    },
+    "eccc:CYXQ": {
+      "shortName": "Beaver Crk6"
+    },
+    "eccc:CYXR": {
+      "shortName": "Earlton2"
+    },
+    "eccc:CYXS": {
+      "shortName": "Prince7"
+    },
+    "eccc:CYXT": {
+      "shortName": "Terrace2"
+    },
+    "eccc:CYXU": {
+      "shortName": "London6"
+    },
+    "eccc:CYXX": {
+      "shortName": "Abbotsford"
+    },
+    "eccc:CYXY": {
+      "shortName": "Whitehorse3"
+    },
+    "eccc:CYXZ": {
+      "shortName": "Wawa"
+    },
+    "eccc:CYYB": {
+      "shortName": "North Bay3"
+    },
+    "eccc:CYYC": {
+      "shortName": "Calgary3"
+    },
+    "eccc:CYYD": {
+      "shortName": "Smithers2"
+    },
+    "eccc:CYYE": {
+      "shortName": "Fort Nelso2"
+    },
+    "eccc:CYYF": {
+      "shortName": "Penticton"
+    },
+    "eccc:CYYG": {
+      "shortName": "Charlotteto"
+    },
+    "eccc:CYYH": {
+      "shortName": "Taloyoak"
+    },
+    "eccc:CYYJ": {
+      "shortName": "Victoria17"
+    },
+    "eccc:CYYL": {
+      "shortName": "Lynn Lake2"
+    },
+    "eccc:CYYN": {
+      "shortName": "Swift2"
+    },
+    "eccc:CYYQ": {
+      "shortName": "Churchill4"
+    },
+    "eccc:CYYR": {
+      "shortName": "Goose Bay"
+    },
+    "eccc:CYYT": {
+      "shortName": "St. Intl"
+    },
+    "eccc:CYYU": {
+      "shortName": "Kapuskasin2"
+    },
+    "eccc:CYYW": {
+      "shortName": "Armstrong5"
+    },
+    "eccc:CYYY": {
+      "shortName": "Mont4"
+    },
+    "eccc:CYYZ": {
+      "shortName": "Toronto3"
+    },
+    "eccc:CYZE": {
+      "shortName": "Gore2"
+    },
+    "eccc:CYZF": {
+      "shortName": "Yellowknif2"
+    },
+    "eccc:CYZG": {
+      "shortName": "Salluit2"
+    },
+    "eccc:CYZH": {
+      "shortName": "Slave Lake2"
+    },
+    "eccc:CYZP": {
+      "shortName": "Sandspit2"
+    },
+    "eccc:CYZR": {
+      "shortName": "Sarnia2"
+    },
+    "eccc:CYZS": {
+      "shortName": "Coral Hbr2"
+    },
+    "eccc:CYZT": {
+      "shortName": "Port Hardy2"
+    },
+    "eccc:CYZU": {
+      "shortName": "Whitecourt"
+    },
+    "eccc:CYZV": {
+      "shortName": "Sept2"
+    },
+    "eccc:CYZW": {
+      "shortName": "Teslin2"
+    },
+    "eccc:CYZX": {
+      "shortName": "Greenwood16"
+    },
+    "eccc:CYZY": {
+      "shortName": "Mackenzie3"
+    },
+    "eccc:CZBB": {
+      "shortName": "Vancouver18"
+    },
+    "eccc:CZBF": {
+      "shortName": "Bathurst2"
+    },
+    "eccc:CZCR": {
+      "shortName": "Charlo Auto"
+    },
+    "eccc:CZCY": {
+      "shortName": "Clyde Rive2"
+    },
+    "eccc:CZDB": {
+      "shortName": "Debert"
+    },
+    "eccc:CZEL": {
+      "shortName": "Elora2"
+    },
+    "eccc:CZEM": {
+      "shortName": "Eastmain"
+    },
+    "eccc:CZEV": {
+      "shortName": "Inuvik2"
+    },
+    "eccc:CZFA": {
+      "shortName": "Faro2"
+    },
+    "eccc:CZFM": {
+      "shortName": "Ft Mcpherso"
+    },
+    "eccc:CZFN": {
+      "shortName": "Tulita"
+    },
+    "eccc:CZFS": {
+      "shortName": "Ft Simpson2"
+    },
+    "eccc:CZGH": {
+      "shortName": "Ft Hope2"
+    },
+    "eccc:CZHB": {
+      "shortName": "Hudson Bay"
+    },
+    "eccc:CZHK": {
+      "shortName": "Gjoa Haven2"
+    },
+    "eccc:CZHY": {
+      "shortName": "Hay River3"
+    },
+    "eccc:CZKA": {
+      "shortName": "Kamloops2"
+    },
+    "eccc:CZKD": {
+      "shortName": "Kelsey Dam"
+    },
+    "eccc:CZLT": {
+      "shortName": "Alert2"
+    },
+    "eccc:CZMD": {
+      "shortName": "Muskrat Dam"
+    },
+    "eccc:CZMJ": {
+      "shortName": "Moose Jaw2"
+    },
+    "eccc:CZMT": {
+      "shortName": "Masset"
+    },
+    "eccc:CZOC": {
+      "shortName": "Old Crow2"
+    },
+    "eccc:CZPC": {
+      "shortName": "Pincher Cr2"
+    },
+    "eccc:CZPK": {
+      "shortName": "Paulatuk2"
+    },
+    "eccc:CZRP": {
+      "shortName": "Rea Point"
+    },
+    "eccc:CZSJ": {
+      "shortName": "Sandy Lake2"
+    },
+    "eccc:CZSP": {
+      "shortName": "St Peters3"
+    },
+    "eccc:CZST": {
+      "shortName": "Stewart3"
+    },
+    "eccc:CZTB": {
+      "shortName": "Thunder Ba4"
+    },
+    "eccc:CZUB": {
+      "shortName": "Tuktoyaktu2"
+    },
+    "eccc:CZVL": {
+      "shortName": "Edmonton7"
+    },
+    "eccc:CZVM": {
+      "shortName": "Qikiqtarju2"
+    },
+    "eccc:CZWN": {
+      "shortName": "Wainwright4"
+    },
+    "eccc:CZZJ": {
+      "shortName": "Edson2"
+    },
+    "holfuy:1127": {
+      "shortName": "Mount 7"
+    },
+    "holfuy:1128": {
+      "shortName": "Swansea"
+    },
+    "holfuy:1264": {
+      "shortName": "1264"
+    },
+    "holfuy:1408": {
+      "shortName": "Cocagne"
+    },
+    "holfuy:1940": {
+      "shortName": "Morrissey3"
+    },
+    "holfuy:2042": {
+      "shortName": "King Eddy"
+    },
+    "holfuy:609": {
+      "shortName": "El Launch"
+    },
+    "iem:CA_BC_ASOS:CWSW": {
+      "shortName": "Sparwood3"
+    },
+    "iem:MX__ASOS:MMAS": {
+      "shortName": "Aguascalie2"
+    },
+    "iem:MX__ASOS:MMCB": {
+      "shortName": "Cuernavaca2"
+    },
+    "iem:MX__ASOS:MMCL": {
+      "shortName": "Culiacan2"
+    },
+    "iem:MX__ASOS:MMEP": {
+      "shortName": "Tepic"
+    },
+    "iem:MX__ASOS:MMMV": {
+      "shortName": "Monclova2"
+    },
+    "iem:MX__ASOS:MMOX": {
+      "shortName": "Oaxaca"
+    },
+    "iem:MX__ASOS:MMPB": {
+      "shortName": "Puebla"
+    },
+    "iem:MX__ASOS:MMPG": {
+      "shortName": "Piedras2"
+    },
+    "iem:MX__ASOS:MMQT": {
+      "shortName": "Queretaro2"
+    },
+    "iem:MX__ASOS:MMSP": {
+      "shortName": "San Potosi2"
+    },
+    "iem:MX__ASOS:MMTC": {
+      "shortName": "Torreon"
+    },
+    "iem:MX__ASOS:MMTG": {
+      "shortName": "Tuxtla2"
+    },
+    "iem:MX__ASOS:MMTL": {
+      "shortName": "Tulancingo"
+    },
+    "iem:USCRN:64757": {
+      "shortName": "Egbert W"
+    },
+    "ndbc:42055": {
+      "shortName": "Ndbc 42055"
+    },
+    "ndbc:44029": {
+      "shortName": "Ndbc 44029"
+    },
+    "ndbc:44030": {
+      "shortName": "Ndbc 44030"
+    },
+    "ndbc:44032": {
+      "shortName": "Ndbc 44032"
+    },
+    "ndbc:44033": {
+      "shortName": "Ndbc 44033"
+    },
+    "ndbc:44034": {
+      "shortName": "Ndbc 44034"
+    },
+    "ndbc:44137": {
+      "shortName": "Ndbc 44137"
+    },
+    "ndbc:44139": {
+      "shortName": "Ndbc 44139"
+    },
+    "ndbc:44150": {
+      "shortName": "Ndbc 44150"
+    },
+    "ndbc:44258": {
+      "shortName": "Ndbc 44258"
+    },
+    "ndbc:44488": {
+      "shortName": "Ndbc 44488"
+    },
+    "ndbc:46002": {
+      "shortName": "Ndbc 46002"
+    },
+    "ndbc:46004": {
+      "shortName": "Ndbc 46004"
+    },
+    "ndbc:46005": {
+      "shortName": "Ndbc 46005"
+    },
+    "ndbc:46036": {
+      "shortName": "Ndbc 46036"
+    },
+    "ndbc:46089": {
+      "shortName": "Ndbc 46089"
+    },
+    "ndbc:46131": {
+      "shortName": "Ndbc 46131"
+    },
+    "ndbc:46132": {
+      "shortName": "Ndbc 46132"
+    },
+    "ndbc:46181": {
+      "shortName": "Ndbc 46181"
+    },
+    "ndbc:46184": {
+      "shortName": "Ndbc 46184"
+    },
+    "ndbc:46185": {
+      "shortName": "Ndbc 46185"
+    },
+    "ndbc:46204": {
+      "shortName": "Ndbc 46204"
+    },
+    "ndbc:46206": {
+      "shortName": "Ndbc 46206"
+    },
+    "ndbc:46207": {
+      "shortName": "Ndbc 46207"
+    },
+    "ndbc:ABYA2": {
+      "shortName": "Ndbc Abya2"
+    },
+    "ndbc:BCTP1": {
+      "shortName": "Ndbc Bctp1"
+    },
+    "ndbc:CDEA2": {
+      "shortName": "Ndbc Cdea2"
+    },
+    "ndbc:CRGA2": {
+      "shortName": "Ndbc Crga2"
+    },
+    "ndbc:CSPA2": {
+      "shortName": "Ndbc Cspa2"
+    },
+    "ndbc:OKSI2": {
+      "shortName": "Ndbc Oksi2"
+    },
+    "ndbc:PBPA2": {
+      "shortName": "Ndbc Pbpa2"
+    },
+    "ndbc:PCNT2": {
+      "shortName": "Ndbc Pcnt2"
+    },
+    "ndbc:PRTA2": {
+      "shortName": "Ndbc Prta2"
+    },
+    "ndbc:TRTP1": {
+      "shortName": "Ndbc Trtp1"
+    },
+    "weatherlink:0154b1cf-3999-4b96-8643-5f1568c76a65": {
+      "shortName": "Firiob"
+    },
+    "weatherlink:05c29685-e6c9-4abd-9655-b3462cfcdc21": {
+      "shortName": "Red Ciaq 5"
+    },
+    "weatherlink:067a270a-6563-423b-b04e-08a66732d3c2": {
+      "shortName": "Nacional"
+    },
+    "weatherlink:07a9ac78-330d-4c07-a9c3-0116ebd3ec71": {
+      "shortName": "Tyson Ww"
+    },
+    "weatherlink:08d0b67c-b2fb-49ec-a982-3e767d76832c": {
+      "shortName": "Se Bowyer"
+    },
+    "weatherlink:0db13ecf-bb94-4768-b96d-4dc94df190ea": {
+      "shortName": "Matanzas-Cm"
+    },
+    "weatherlink:0edc516f-8930-45db-bceb-6ff3bb63eee3": {
+      "shortName": "Da Bucket"
+    },
+    "weatherlink:0edeefd7-3c42-4cc9-b862-02f1e4fbd4c6": {
+      "shortName": "Miami17"
+    },
+    "weatherlink:10c927e2-7f33-4367-8297-19a3f28066cf": {
+      "shortName": "Hatfld Dpw"
+    },
+    "weatherlink:12d2a855-eabb-40eb-b712-2402c8c7b5ea": {
+      "shortName": "Bob's Stn"
+    },
+    "weatherlink:132589e7-6763-4fd9-9f3d-be3a84c615f9": {
+      "shortName": "001d0a00d40"
+    },
+    "weatherlink:1667d884-7c56-4b56-a540-4e5a3044f886": {
+      "shortName": "Stn Jardins"
+    },
+    "weatherlink:19b721bd-3c1f-4840-8ed3-37612f94c514": {
+      "shortName": "Proteccion"
+    },
+    "weatherlink:19e5b157-7fa2-47a2-85a9-3407c7bb9902": {
+      "shortName": "Hilltop6"
+    },
+    "weatherlink:1c1c32c5-3529-406f-a9f9-80bbc19494ef": {
+      "shortName": "Harbourage"
+    },
+    "weatherlink:1e17e5d7-12e7-4952-96df-ee4f510f1098": {
+      "shortName": "Whitewater5"
+    },
+    "weatherlink:20666548-8e46-4ea1-bfc7-96e08b03b846": {
+      "shortName": "Vinedo"
+    },
+    "weatherlink:20acccc1-33f4-4d03-b631-36e20e1834d4": {
+      "shortName": "Rincones"
+    },
+    "weatherlink:218a7bdb-af7b-4cf5-8683-2c594a98249c": {
+      "shortName": "Schultz"
+    },
+    "weatherlink:245a2972-b2c6-4a70-a61a-ce6bf0d98d7d": {
+      "shortName": "Tj Farms"
+    },
+    "weatherlink:24892b64-0984-4cf8-9956-6ba8efa9e005": {
+      "shortName": "Estacion 5"
+    },
+    "weatherlink:2bc2ebdf-e7a1-45ab-9c19-84ef950761ed": {
+      "shortName": "Inness"
+    },
+    "weatherlink:2cb3560f-a006-44cf-96df-54ef94d12285": {
+      "shortName": "Silverspurf"
+    },
+    "weatherlink:2dbb74de-8c4d-4e14-8c44-600c278c0e0e": {
+      "shortName": "Earltown"
+    },
+    "weatherlink:2de26a8f-3c59-448b-986f-ca277737bcf8": {
+      "shortName": "Sereda Yard"
+    },
+    "weatherlink:33e5041e-5229-4ed9-8522-320a14af31d8": {
+      "shortName": "Delanson2"
+    },
+    "weatherlink:34b4f63a-5153-4ec9-9285-e030aebb7552": {
+      "shortName": "Home33"
+    },
+    "weatherlink:36576729-7da3-4da2-82bc-8f9531b4166d": {
+      "shortName": "South64"
+    },
+    "weatherlink:37c0e233-f305-4c93-8400-274f8846c098": {
+      "shortName": "Bayly Park"
+    },
+    "weatherlink:3d309aa7-0f34-4a62-94bd-77f99a84651d": {
+      "shortName": "Rbsgg_1"
+    },
+    "weatherlink:3e363407-5fd9-44f5-97f4-d02d4ecbe5e5": {
+      "shortName": "Okaview"
+    },
+    "weatherlink:3ea6149f-3db6-454d-a2c3-358692f4e4e4": {
+      "shortName": "Kelowna3"
+    },
+    "weatherlink:43649f4a-2eae-4cca-87c7-d1bef170e0a6": {
+      "shortName": "Vulcan Ne"
+    },
+    "weatherlink:458e5622-146e-4427-8c6b-2109a9aad273": {
+      "shortName": "Vk Greenhou"
+    },
+    "weatherlink:48390787-513d-440c-b9e1-111c5f003748": {
+      "shortName": "Ees"
+    },
+    "weatherlink:4935084f-1110-40f1-9a6b-8f18d8f89db0": {
+      "shortName": "East54"
+    },
+    "weatherlink:4b2c4f04-7fe9-4574-ac79-ad3987d0b13f": {
+      "shortName": "Maya Land"
+    },
+    "weatherlink:4b4aced6-2690-4cbe-adc7-06448a5db0ed": {
+      "shortName": "Medicine11"
+    },
+    "weatherlink:53e0c4cf-bd80-4fe0-8af4-857759069137": {
+      "shortName": "Meteociudad"
+    },
+    "weatherlink:5ee49567-7a5d-4f08-a8b2-6bdbd89279d6": {
+      "shortName": "Cookville2"
+    },
+    "weatherlink:5f724128-47c9-4ca5-a9fa-7ac1e5305b13": {
+      "shortName": "Chichimequi"
+    },
+    "weatherlink:62b1b261-3393-4361-9b5a-2e3bef611f05": {
+      "shortName": "Wendell2"
+    },
+    "weatherlink:665202ed-a9dd-4496-b21b-c2cbfee8ff86": {
+      "shortName": "Cypress Stn"
+    },
+    "weatherlink:6a1da238-f0ed-4f9d-b345-b80aeb404b7a": {
+      "shortName": "Villas"
+    },
+    "weatherlink:6e7473bf-8b21-4641-8d72-f0f568c909fa": {
+      "shortName": "Lake Wll"
+    },
+    "weatherlink:701aca83-10da-4d77-9025-cc9e1ce0a92c": {
+      "shortName": "Cmpc"
+    },
+    "weatherlink:70daf6ec-2e8f-49b2-bd03-156e0deedb8e": {
+      "shortName": "Osocalis"
+    },
+    "weatherlink:714c7d90-1f0c-431d-9360-10a95ef47b23": {
+      "shortName": "Argyleshore"
+    },
+    "weatherlink:76bf8d2a-7685-4481-9ebf-1e6cc2ba3f31": {
+      "shortName": "Hda Marques"
+    },
+    "weatherlink:77e61387-c77e-4fd5-b857-58d534ee63c8": {
+      "shortName": "Casa3"
+    },
+    "weatherlink:7886c286-664c-47ec-9843-24e3ba779170": {
+      "shortName": "Hawkhouse"
+    },
+    "weatherlink:7eadbd1b-4f4c-43ed-a9c1-f4a7dd1cbb91": {
+      "shortName": "Robs House"
+    },
+    "weatherlink:81679ed6-d53c-4e1f-a153-f76247c7ec12": {
+      "shortName": "Kelowna4"
+    },
+    "weatherlink:82b95e68-fba3-40bb-a28d-88b7560120e1": {
+      "shortName": "Red SP"
+    },
+    "weatherlink:83359da8-44b9-4c74-afa6-a981ab96f837": {
+      "shortName": "Piag"
+    },
+    "weatherlink:83770416-e944-464d-9d7c-7f9971cff215": {
+      "shortName": "Op Station"
+    },
+    "weatherlink:84c7ef68-902f-4f34-82a7-a340d4eaea09": {
+      "shortName": "Bronson2"
+    },
+    "weatherlink:8608b1e2-f82f-4e67-a4a9-e1d537c9c943": {
+      "shortName": "Unicach_Ia0"
+    },
+    "weatherlink:875ab2eb-8cd0-428d-b5c7-50d223da8c0c": {
+      "shortName": "Queretaro3"
+    },
+    "weatherlink:87ec6f6f-297d-4d8d-b4ec-78fe152de891": {
+      "shortName": "Bv Ctr"
+    },
+    "weatherlink:89adc3b8-710b-4de8-92ba-53c4fcf7ec1f": {
+      "shortName": "Konschuh"
+    },
+    "weatherlink:8c62ac95-a378-4e89-b7f4-6c3f79df86c1": {
+      "shortName": "24064"
+    },
+    "weatherlink:8da7c04e-e036-46a7-927d-644abfdf5ce0": {
+      "shortName": "Pin Rouge"
+    },
+    "weatherlink:8daebaa7-5b2c-493b-a0f1-bdca1db451a9": {
+      "shortName": "Sta Ticoman"
+    },
+    "weatherlink:9457b69b-435b-4e4e-ad30-7d70d415b01e": {
+      "shortName": "Pat's"
+    },
+    "weatherlink:97f66e7e-fff8-4d8c-9af4-b89d4b5c29ae": {
+      "shortName": "Hunters Dr."
+    },
+    "weatherlink:9b3267d2-0cef-4e5a-92bf-a53e586b4782": {
+      "shortName": "Ocote B"
+    },
+    "weatherlink:a54a8bb7-a87c-4824-b805-8358f45f8573": {
+      "shortName": "Ema"
+    },
+    "weatherlink:aa5bbad0-0a1e-4d00-a30a-64a544f295f6": {
+      "shortName": "Vinedo2"
+    },
+    "weatherlink:ac1ec8dd-eacb-41ce-9aab-5e1ccd218617": {
+      "shortName": "Tmc Naguabo"
+    },
+    "weatherlink:ad798879-65cc-4150-9319-f74699156ceb": {
+      "shortName": "Keokea2"
+    },
+    "weatherlink:b2418d44-2031-45b9-aeda-9242120fc3b0": {
+      "shortName": "Reed3"
+    },
+    "weatherlink:b3d8f22e-a919-4b06-89d1-8137764ad3a5": {
+      "shortName": "Nutrien2"
+    },
+    "weatherlink:bdcf2911-4c90-4856-976d-c3b695016085": {
+      "shortName": "Burkeweathe"
+    },
+    "weatherlink:be35c2a5-04c7-42f4-8637-684341d6b0ea": {
+      "shortName": "Barque"
+    },
+    "weatherlink:c0a64c18-8d82-4341-870d-1982aeda80d0": {
+      "shortName": "North Farms"
+    },
+    "weatherlink:c17cc360-d814-40b3-8649-38b9b1fee203": {
+      "shortName": "Vue Azhala"
+    },
+    "weatherlink:c6ef3d17-e09f-4bd9-a306-ed934e23f0ed": {
+      "shortName": "Milenio Iii"
+    },
+    "weatherlink:d15f4d76-dea2-4bbf-9506-d0798df2c677": {
+      "shortName": "Golden29"
+    },
+    "weatherlink:d24c9dfd-a6d9-4c81-9ac5-1cdfef742377": {
+      "shortName": "Rivershoret"
+    },
+    "weatherlink:d527fc88-c15d-459b-89f6-82b4b9fd7d1b": {
+      "shortName": "Helen4"
+    },
+    "weatherlink:d59103fb-f4cd-4a9a-be12-cf640d2a8bc8": {
+      "shortName": "Calamanda-C"
+    },
+    "weatherlink:d90401c9-3659-4d34-bf32-8ea088fcc446": {
+      "shortName": "Anahim"
+    },
+    "weatherlink:dc54e33f-5f10-4260-a4fa-d6703c5a498d": {
+      "shortName": "Stn"
+    },
+    "weatherlink:e0c921a1-8122-47df-8f7a-0149b74fd8d1": {
+      "shortName": "Umpc05 Alto"
+    },
+    "weatherlink:e273b21b-75e9-4e33-a5e4-0e9119ac7958": {
+      "shortName": "Marcus"
+    },
+    "weatherlink:e2b86f3c-8625-49eb-9a67-9cc31bf35fee": {
+      "shortName": "Copake Club"
+    },
+    "weatherlink:e44ca839-10cc-4412-81cb-219cc904691e": {
+      "shortName": "Abbott2"
+    },
+    "weatherlink:eb9a5a45-9a6c-4798-a455-9797254cdfc2": {
+      "shortName": "Wp Sk"
+    },
+    "weatherlink:edbeec6c-31e3-4cc1-96eb-91bbd17f17ab": {
+      "shortName": "Cmpcq"
+    },
+    "weatherlink:f0740217-6c5f-4567-bf8f-7d4b6bebd109": {
+      "shortName": "Meteorolog5"
+    },
+    "weatherlink:f47f8422-2dd4-47e9-8d61-2ab8ff61b667": {
+      "shortName": "The Stn #1"
+    },
+    "weatherlink:f5a910b9-8c22-47ce-bc22-3a7c40cdb81c": {
+      "shortName": "Tower Ridge"
+    },
+    "weatherlink:f7296439-fa10-455a-babc-bd5fe945df9c": {
+      "shortName": "Brightwood5"
+    },
+    "weatherlink:f88c030c-e68a-4e10-b2ec-0373d03045a5": {
+      "shortName": "Triple B"
+    },
+    "weatherlink:fa5bbde6-7999-41a2-8d16-3add9398de61": {
+      "shortName": "Elk Clinic"
+    },
+    "weatherlink:fd31e48e-1225-4799-9d06-03ac2f374297": {
+      "shortName": "Siatgrotaxc"
+    },
+    "weatherlink:fd5343e7-2278-48cc-847f-450ee3110a2a": {
+      "shortName": "Freeport10"
+    },
+    "windguru:1366": {
+      "shortName": "El Bravo."
+    },
+    "windguru:14259": {
+      "shortName": "Boulder54"
+    },
+    "windguru:14905": {
+      "shortName": "Squamish2"
+    },
+    "windguru:16262": {
+      "shortName": "East55"
+    },
+    "windguru:2039": {
+      "shortName": "Ituxpanm"
+    },
+    "windguru:2356": {
+      "shortName": "Mt Canada"
+    },
+    "windguru:2507": {
+      "shortName": "Panorama Hl"
+    },
+    "windguru:2540": {
+      "shortName": "Blaine7"
+    },
+    "windguru:2790": {
+      "shortName": "Invermere,"
+    },
+    "windguru:2865": {
+      "shortName": "Cocagne2"
+    },
+    "windguru:3521": {
+      "shortName": "La Campgrou"
+    },
+    "windguru:3527": {
+      "shortName": "Club Bcs"
+    },
+    "windguru:3573": {
+      "shortName": "Rasta"
+    },
+    "windguru:3973": {
+      "shortName": "Mision Sol"
+    },
+    "windguru:4281": {
+      "shortName": "Town4"
+    },
+    "windguru:5487": {
+      "shortName": "Sluice Pt"
+    },
+    "windguru:5560": {
+      "shortName": "Camping"
+    },
+    "windguru:5563": {
+      "shortName": "Ecovoile"
+    },
+    "windguru:6044": {
+      "shortName": "Muriwai2"
+    },
+    "windguru:843": {
+      "shortName": "Maviri"
+    },
+    "windnerd:bridal-lz": {
+      "shortName": "Bridal Lz"
+    },
+    "wunderground:IALBERTA169": {
+      "shortName": "Lake Louise"
+    },
+    "wunderground:IALBERTA170": {
+      "shortName": "Lake Louis2"
+    },
+    "wunderground:IALBERTA171": {
+      "shortName": "Lake Louis3"
+    },
+    "wunderground:IALBERTA173": {
+      "shortName": "Lake Louis4"
+    },
+    "wunderground:IALBERTA216": {
+      "shortName": "Lake Louis5"
+    },
+    "wunderground:ICOLUM12": {
+      "shortName": "Columbia-Sh"
+    },
+    "wunderground:ICOLUM16": {
+      "shortName": "Columbia-S2"
+    },
+    "wunderground:IESTADOD4": {
+      "shortName": "Valle Bravo"
+    },
+    "wunderground:IPARSO1": {
+      "shortName": "Parson"
+    },
+    "wunderground:IPARSO2": {
+      "shortName": "Parson2"
+    },
+    "wunderground:IVALLE270": {
+      "shortName": "Valle Brav2"
+    },
+    "wunderground:IVALLE282": {
+      "shortName": "Valle Brav3"
+    },
+    "wunderground:IVALLE286": {
+      "shortName": "Valle Brav4"
+    },
+    "wunderground:IVALLE344": {
+      "shortName": "Valle Brav5"
+    },
+    "wunderground:IVALLE63": {
+      "shortName": "Valle Brav6"
+    },
+    "wunderground:IZINAC2": {
+      "shortName": "Zinacantepe"
+    },
+    "wunderground:IZITCU1": {
+      "shortName": "Zitacuaro"
+    },
+    "wunderground:KCOBOULD546": {
+      "shortName": "Boulder55"
+    },
+    "wunderground:KOROREGO39": {
+      "shortName": "Oregon5"
+    },
+    "wunderground:KTNDUNLA123": {
+      "shortName": "Dunlap10"
+    },
+    "wunderground:KVACHRIS126": {
+      "shortName": "Christians9"
+    },
+    "wunderground:KVAEAGLE22": {
+      "shortName": "Eagle Rock2"
+    },
+    "wunderground:KWACHELA56": {
+      "shortName": "Chelan9"
+    },
+    "wunderground:KWVDAVIS95": {
+      "shortName": "Davis18"
     }
   }
 }

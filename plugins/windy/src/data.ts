@@ -35,6 +35,7 @@ export interface WindyDataOptions {
   readonly client: Pick<StationsHttpClient, 'loadCatalogueResult' | 'loadFeedResult'>;
   readonly onChange: (snapshot: WindyDataSnapshot) => void;
   readonly now?: () => number;
+  readonly wallNow?: () => number;
   readonly random?: () => number;
   readonly setTimeout?: typeof globalThis.setTimeout;
   readonly clearTimeout?: typeof globalThis.clearTimeout;
@@ -46,6 +47,8 @@ export interface WindyDataOptions {
   readonly feedBatchSize?: number;
   /** Optional cross-session cache so the last catalogue and readings paint first. */
   readonly snapshotStore?: WindySnapshotStore;
+  /** API base URL stored inside persisted snapshots so a domain cutover never orphans or mixes caches. */
+  readonly apiBaseUrl?: string;
   /** Catalogue profile to request, e.g. `live` for the lean wind-only document. */
   readonly catalogueProfile?: string;
 }
@@ -133,7 +136,7 @@ export function createWindyData(options: WindyDataOptions) {
   const random = options.random ?? Math.random;
   const later = options.setTimeout ?? globalThis.setTimeout;
   const cancelTimer = options.clearTimeout ?? globalThis.clearTimeout;
-  const wallNow = () => Date.now();
+  const wallNow = options.wallNow ?? (() => Date.now());
   const maxStations = Number.isFinite(options.maxStations) && (options.maxStations ?? 0) >= 1
     ? Math.floor(options.maxStations!)
     : DEFAULT_MAX_STATIONS;
@@ -237,16 +240,18 @@ export function createWindyData(options: WindyDataOptions) {
       if (receivedAtMs === null) continue;
       // A retained observation is painted as its last good reading, not as a
       // failure: replaying `refresh-failed` would flash a stale error alert on
-      // a warm start and erase the backoff deadline.
+      // a warm start. Preserve the original good receipt time as `checkedAtWallMs`
+      // so a failed check never postpones the next poll by another 120s.
       const retained = value.status !== 'refresh-failed';
+      const receivedAtWallMs = wall - (base - receivedAtMs);
       readings.push({
         uid,
         status: retained ? value.status : 'ok',
         observation: value.observation,
         unavailable: value.unavailable,
         servedAt: value.servedAt,
-        receivedAtWallMs: wall - (base - receivedAtMs),
-        checkedAtWallMs: wall - (base - value.checkedAt),
+        receivedAtWallMs,
+        checkedAtWallMs: retained ? wall - (base - value.checkedAt) : receivedAtWallMs,
         retryAtWallMs: 0,
         failures: retained ? 0 : value.failures,
       });
@@ -254,10 +259,15 @@ export function createWindyData(options: WindyDataOptions) {
     const document: PersistedWindySnapshot = {
       version: 1,
       savedAtWallMs: wall,
+      ...(options.apiBaseUrl !== undefined ? { apiBaseUrl: options.apiBaseUrl } : {}),
       catalogue: index.document,
       readings,
     };
-    void Promise.resolve().then(() => snapshotStore.save(document)).catch(() => {});
+    try {
+      void Promise.resolve(snapshotStore.save(document)).catch(() => {});
+    } catch {
+      // Persistence is best-effort.
+    }
   }
 
   /**
@@ -279,7 +289,8 @@ export function createWindyData(options: WindyDataOptions) {
     }
     hydrating = false;
     if (suspended || destroyed) return;
-    if (!index && persisted && persisted.version === 1) {
+    const apiMatches = !options.apiBaseUrl || !persisted?.apiBaseUrl || persisted.apiBaseUrl === options.apiBaseUrl;
+    if (!index && persisted && persisted.version === 1 && apiMatches) {
       let nextIndex: CatalogueIndex | undefined;
       try {
         nextIndex = createCatalogueIndex(persisted.catalogue);
@@ -292,21 +303,28 @@ export function createWindyData(options: WindyDataOptions) {
         catalogueError = null;
         const wall = wallNow();
         const base = now();
+        const snapshotRolledBack = wall < persisted.savedAtWallMs;
         for (const reading of persisted.readings) {
           if (!index.byUidMap.has(reading.uid)) continue;
           const observation = retainedStation(reading.observation);
           const unavailable = retainedStation(reading.unavailable);
           if (reading.observation && !observation) continue;
           if (reading.unavailable && !unavailable) continue;
+          const receivedRolledBack = snapshotRolledBack || wall < reading.receivedAtWallMs;
+          const checkedRolledBack = snapshotRolledBack || wall < reading.checkedAtWallMs;
           cache.set(reading.uid, {
             status: reading.status === 'refresh-failed' ? 'ok' : reading.status,
             observation,
             unavailable,
             error: null,
             servedAt: reading.servedAt,
-            receivedAtMs: base - Math.max(0, wall - reading.receivedAtWallMs),
-            checkedAt: base - Math.max(0, wall - reading.checkedAtWallMs),
-            retryAt: reading.retryAtWallMs ? base - Math.max(0, wall - reading.retryAtWallMs) : 0,
+            receivedAtMs: receivedRolledBack ? null : base - (wall - reading.receivedAtWallMs),
+            checkedAt: checkedRolledBack || receivedRolledBack
+              ? base - OBSERVATION_REFRESH_MS
+              : base - (wall - reading.checkedAtWallMs),
+            retryAt: reading.retryAtWallMs && wall >= reading.retryAtWallMs
+              ? base - (wall - reading.retryAtWallMs)
+              : 0,
             failures: reading.failures,
           });
         }
@@ -564,6 +582,7 @@ export function createWindyData(options: WindyDataOptions) {
     },
     destroy() {
       if (destroyed) return;
+      persist(true);
       suspended = true;
       invalidate();
       clearSelectionTimer();
@@ -573,6 +592,7 @@ export function createWindyData(options: WindyDataOptions) {
       destroyed = true;
       cache.clear();
       selected = [];
+      snapshotStore?.close?.();
     },
   };
 }

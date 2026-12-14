@@ -9,7 +9,7 @@ import {
   type StationMeta,
   type UnavailableReason,
 } from '@azohra/meteo.station';
-import type { RegionCode } from '@stations/geography/regions';
+import type { CountryCode } from '@stations/geography/regions';
 import {
   defaultCategoryForVendor,
   defaultPlaceForStation,
@@ -89,7 +89,7 @@ export interface StationFeatureProperties {
   readonly shortName: string | null;
   readonly sourceLabel: string;
   readonly elevationM: number | null;
-  readonly country: RegionCode | null;
+  readonly country: CountryCode | null;
   readonly region: string | null;
   readonly pageUrl: string | null;
   readonly nearestLaunchSlug: string | null;

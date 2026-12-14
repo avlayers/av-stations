@@ -119,7 +119,9 @@ export const loadWindGuruStation = defineStationAdapter<
     const text = await fetchUpstreamText(environment, {
       url,
       headers: {
+        Accept: 'application/json, text/plain, */*',
         Referer: `https://www.windguru.cz/station/${encodeURIComponent(station.nativeId)}`,
+        'X-Requested-With': 'XMLHttpRequest',
       },
       cacheKey: `windguru/current/${station.nativeId}`,
       cacheTtlSeconds: CACHE_TTL_SECONDS,

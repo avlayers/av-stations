@@ -146,6 +146,14 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
   return { station, reading };
 }
 
+function isInactiveOpenWindMapEntry(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.measurements)) return false;
+  return (
+    raw.measurements.wind_speed_avg === null ||
+    raw.measurements.date === null
+  );
+}
+
 export function parseOpenWindMapArchive(
   text: string,
   onInvalidEntry?: (error: unknown, index: number) => void,
@@ -156,6 +164,9 @@ export function parseOpenWindMapArchive(
   }
   const results: OpenWindMapParsedStation[] = [];
   for (const [index, item] of root.data.entries()) {
+    if (isInactiveOpenWindMapEntry(item)) {
+      continue;
+    }
     let parsed: OpenWindMapParsedStation | null;
     try {
       parsed = parseOpenWindMapEntry(item);
@@ -220,34 +231,52 @@ export const openWindMapProvider: StationNetworkProvider = {
     samplingWindowSeconds: 240,
     recommendedPollSeconds: CACHE_TTL_SECONDS,
   },
+  discoveryMode: 'enumerated',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'openwindmap');
     const batches: CatalogueStation[][] = [seeds];
     if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
-      const text = await fetchUpstreamText(environment, {
-        url: OPENWINDMAP_ARCHIVE_URL,
-        cacheKey: 'openwindmap/archive/all',
-        cacheTtlSeconds: 300,
-        subject: 'OpenWindMap station archive',
-        limitBytes: 4 * 1024 * 1024,
-      });
-      const nowMs = environment.now().getTime();
-      const discovered = parseOpenWindMapArchive(text, (error, index) => {
-        environment.logger({
-          level: 'warn',
-          code: 'upstream_failure',
-          message: 'Skipped invalid OpenWindMap discovery entry',
-          detail: {
-            index,
-            kind: 'entry_skip',
-            error: error instanceof Error ? error.message : String(error),
-          },
+      let completedQueries = 0;
+      try {
+        const text = await fetchUpstreamText(environment, {
+          url: OPENWINDMAP_ARCHIVE_URL,
+          cacheKey: 'openwindmap/archive/all',
+          cacheTtlSeconds: 300,
+          subject: 'OpenWindMap station archive',
+          timeoutMs: 20_000,
+          limitBytes: 4 * 1024 * 1024,
         });
-      })
-        .filter(entry => isRecentObservation(entry.reading.observedAt, nowMs))
-        .map(entry => entry.station);
-      batches.push(discovered);
+        completedQueries = 1;
+        const nowMs = environment.now().getTime();
+        const discovered = parseOpenWindMapArchive(text, (error, index) => {
+          environment.logger({
+            level: 'warn',
+            code: 'upstream_failure',
+            message: 'Skipped invalid OpenWindMap discovery entry',
+            detail: {
+              index,
+              kind: 'entry_skip',
+              error: error instanceof Error ? error.message : String(error),
+            },
+          });
+        })
+          .filter(entry => isRecentObservation(entry.reading.observedAt, nowMs))
+          .map(entry => entry.station);
+        batches.push(discovered);
+      } finally {
+        options.onDiscoveryLedger?.({
+          discoveryMode: 'enumerated',
+          expectedQueries: 1,
+          completedQueries,
+        });
+      }
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
     }
     return filterCatalogueStations(mergeCatalogueStations(batches), {
       ...options,
