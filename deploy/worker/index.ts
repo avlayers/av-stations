@@ -9,7 +9,7 @@
  * `credentials.ts`. Operations are documented in `docs/deploy.md`.
  */
 import { createProviderFetch, memoryCache, workersCache, type FeedCache } from '@stations/providers';
-import { catalogueKeys, createHydratedCatalogueLoader, getPublicCatalogueObject } from './catalogue.ts';
+import { createRevisionedCatalogue } from './catalogue.ts';
 import { cacheConfigFromEnv, type CacheEnv } from './config.ts';
 import { credentialsFromEnv, type ProviderSecretEnv } from './credentials.ts';
 import { createWorkerRouter } from './router.ts';
@@ -54,14 +54,16 @@ let router: ReturnType<typeof createWorkerRouter> | null = null;
 /** Bindings are stable for the life of an isolate, so the router is built once. */
 function routerFor(env: WorkerEnv): ReturnType<typeof createWorkerRouter> {
   if (router) return router;
-  const keys = catalogueKeys(env.CATALOGUE_PREFIX);
   const config = cacheConfigFromEnv(env);
+  const catalogue = createRevisionedCatalogue({
+    store: env.CATALOGUE,
+    prefix: env.CATALOGUE_PREFIX,
+    revalidateMs: config.catalogueRevalidateMs,
+    timeoutMs: config.catalogueTimeoutMs,
+  });
   router = createWorkerRouter({
-    loadHydrated: createHydratedCatalogueLoader({
-      store: env.CATALOGUE, key: keys.hydrated,
-      revalidateMs: config.catalogueRevalidateMs, timeoutMs: config.catalogueTimeoutMs,
-    }),
-    getPublicObject: (kind, ifNoneMatch) => getPublicCatalogueObject(env.CATALOGUE, keys[kind], ifNoneMatch),
+    loadHydrated: context => catalogue.loadHydrated(context),
+    getPublicObject: (kind, ifNoneMatch) => catalogue.getPublicObject(kind, ifNoneMatch),
     assetsFetch: request => env.ASSETS.fetch(request),
     credentials: credentialsFromEnv(env),
     corsOrigin: env.CORS_ORIGIN,

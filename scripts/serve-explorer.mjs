@@ -14,6 +14,7 @@ import {
   INITIAL_SEED_STATIONS,
   createProviderFetch,
   createStationsApiHandler,
+  unwrapAggregatorStation,
 } from '@stations/providers';
 import { root } from './workspace.mjs';
 
@@ -57,45 +58,110 @@ export function loadExplorerCatalogue(options = {}) {
     }
   }
 
-  const locatorByUid = new Map();
+  const strictCheckpoints = options.strictCheckpoints === true;
+  const warn = options.warn ?? console.warn;
+  const targetRegions = options.scopeRegions ?? publicDoc?.regions ?? INITIAL_SCOPE_REGIONS;
+  const targetRegionsKey = JSON.stringify([...targetRegions].sort());
+
+  const seedLocators = new Map();
   for (const station of INITIAL_SEED_STATIONS) {
     if (station.locator && Object.keys(station.locator).length > 0) {
-      locatorByUid.set(station.uid, station.locator);
+      seedLocators.set(station.uid, station.locator);
     }
   }
+  const unwrappedLocators = new Map();
+  const directLocators = new Map();
   if (existsSync(cacheDir)) {
+    let files = [];
     try {
-      for (const file of readdirSync(cacheDir)) {
-        if (!file.endsWith('.json')) continue;
+      files = readdirSync(cacheDir)
+        .filter(file => file.endsWith('.json') && !file.startsWith('._') && !file.startsWith('_'))
+        .sort();
+    } catch (error) {
+      const message = `Failed to list crawl checkpoints in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`;
+      if (strictCheckpoints) throw new Error(message);
+      warn(message);
+    }
+
+    const checkpoints = [];
+    const corruptFiles = [];
+    for (const file of files) {
+      try {
         const parsed = JSON.parse(readFileSync(resolve(cacheDir, file), 'utf8'));
-        for (const raw of parsed.stations ?? []) {
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.stations)) {
+          throw new Error('missing stations array');
+        }
+        if (Array.isArray(parsed.scope?.regions)) {
+          const fileRegionsKey = JSON.stringify([...parsed.scope.regions].sort());
+          if (fileRegionsKey !== targetRegionsKey) continue;
+        }
+        const generatedAtMs =
+          typeof parsed.generatedAt === 'string' && Number.isFinite(Date.parse(parsed.generatedAt))
+            ? Date.parse(parsed.generatedAt)
+            : 0;
+        checkpoints.push({
+          file,
+          remoteRank: parsed.scope?.remote === false ? 0 : 1,
+          generatedAtMs,
+          stations: parsed.stations,
+        });
+      } catch (error) {
+        const message = `Corrupt crawl checkpoint ${file}: ${error instanceof Error ? error.message : String(error)}`;
+        corruptFiles.push(message);
+        warn(message);
+      }
+    }
+
+    if (strictCheckpoints && corruptFiles.length > 0) {
+      throw new Error(`Refusing to export with corrupt crawl checkpoints:\n- ${corruptFiles.join('\n- ')}`);
+    }
+
+    checkpoints.sort(
+      (a, b) =>
+        a.remoteRank - b.remoteRank ||
+        a.generatedAtMs - b.generatedAtMs ||
+        a.file.localeCompare(b.file),
+    );
+
+    for (const checkpoint of checkpoints) {
+      for (const raw of checkpoint.stations) {
+        if (
+          !raw ||
+          typeof raw.uid !== 'string' ||
+          !raw.locator ||
+          typeof raw.locator !== 'object' ||
+          Object.keys(raw.locator).length === 0
+        ) {
+          continue;
+        }
+        directLocators.set(raw.uid, raw.locator);
+        if (raw.vendor === 'zephyr' || raw.vendor === 'windsmobi') {
+          const unwrapped = unwrapAggregatorStation(raw);
           if (
-            raw &&
-            typeof raw.uid === 'string' &&
-            raw.locator &&
-            typeof raw.locator === 'object' &&
-            Object.keys(raw.locator).length > 0
+            unwrapped.uid !== raw.uid &&
+            unwrapped.locator &&
+            typeof unwrapped.locator === 'object' &&
+            Object.keys(unwrapped.locator).length > 0
           ) {
-            locatorByUid.set(raw.uid, raw.locator);
+            unwrappedLocators.set(unwrapped.uid, unwrapped.locator);
           }
         }
       }
-    } catch {
-      // Ignore unreadable cache files
     }
   }
 
+  const lookupLocator = uid => directLocators.get(uid) ?? unwrappedLocators.get(uid) ?? seedLocators.get(uid);
   const baseStations = publicDoc?.stations ?? INITIAL_SEED_STATIONS;
   const hydrated = publicDoc
     ? baseStations.map(station => {
-        const loc = locatorByUid.get(station.uid);
+        const loc = lookupLocator(station.uid);
         return loc ? { ...station, locator: loc } : station;
       })
     : mergeCatalogueStations([
         INITIAL_SEED_STATIONS,
         baseStations.map(station => ({
           ...station,
-          locator: locatorByUid.get(station.uid) ?? station.locator,
+          locator: lookupLocator(station.uid) ?? station.locator,
         })),
       ]);
 
