@@ -42,7 +42,7 @@ test('deploy artifacts keep locators private and share one generatedAt', () => {
   const built = buildDeployArtifacts(catalogue);
   assert.equal(built.stations, INITIAL_SEED_STATIONS.length);
   assert.ok(built.hydratedStations > 0);
-  assert.deepEqual(built.artifacts.map(artifact => artifact.kind), ['hydrated', 'json', 'geojson', 'live']);
+  assert.deepEqual(built.artifacts.map(artifact => artifact.kind), ['hydrated', 'json', 'geojson', 'live', 'liveGeojson']);
 
   const [hydrated, json, geojson] = built.artifacts.slice(0, 3).map(artifact => JSON.parse(artifact.text));
   assert.equal(hydrated.generatedAt, catalogue.generatedAt);
@@ -77,6 +77,18 @@ test('the lean live artifact is gzipped, schema-valid and locator-free', () => {
   assert.equal(built.liveStations, document.stations.length);
   // The lean artifact never carries private adapter locators.
   assert.ok(!raw.includes('"locator":{"'));
+
+  const liveGeojson = built.artifacts.find(artifact => artifact.kind === 'liveGeojson');
+  assert.ok(liveGeojson, 'a liveGeojson artifact is emitted');
+  assert.equal(liveGeojson.contentType, 'application/geo+json; charset=utf-8');
+  assert.equal(liveGeojson.contentEncoding, 'gzip');
+  assert.ok(Buffer.isBuffer(liveGeojson.bytes));
+  const rawGeojson = gunzipSync(liveGeojson.bytes).toString('utf8');
+  const parsedGeojson = JSON.parse(rawGeojson);
+  assert.equal(parsedGeojson.type, 'FeatureCollection');
+  assert.equal(parsedGeojson.generatedAt, catalogue.generatedAt);
+  assert.equal(parsedGeojson.features.length, built.liveStations);
+  assert.ok(!rawGeojson.includes('"locator"'));
 });
 
 test('deploy artifacts refuse empty, shrunken, unhydrated or oversized catalogues', () => {
