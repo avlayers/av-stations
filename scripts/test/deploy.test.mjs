@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { INITIAL_SEED_STATIONS } from '@stations/providers';
@@ -6,7 +8,7 @@ import { parseStationCatalogueJson } from '@stations/contracts';
 import { buildDeployArtifacts, putObjectArgs } from '../export-deploy-catalogue.mjs';
 import { CHECKPOINTS_KEY, isMissingObject } from '../sync-crawl-checkpoints.mjs';
 import { planWorkerSecrets } from '../sync-worker-secrets.mjs';
-import { readWorkerConfig } from '../workspace.mjs';
+import { readWorkerConfig, root } from '../workspace.mjs';
 
 const catalogue = {
   schemaVersion: 1,
@@ -129,4 +131,97 @@ test('putObjectArgs passes --content-encoding only when the artifact declares on
   });
   assert.equal(plain.includes('--content-encoding'), false);
   assert.equal(plain.at(-1), '--local');
+});
+
+function compileAssetsIgnore(text) {
+  const rules = text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !line.startsWith('#'))
+    .map(raw => {
+      const negated = raw.startsWith('!');
+      const pattern = negated ? raw.slice(1) : raw;
+      const anchored = pattern.startsWith('/');
+      const body = anchored ? pattern.slice(1) : pattern;
+      const escaped = body
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '::GLOBSTAR::')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]')
+        .replace(/::GLOBSTAR::/g, '.*');
+      const regex = anchored
+        ? new RegExp(`^${escaped}(?:$|/)`)
+        : new RegExp(`(?:^|/)${escaped}(?:$|/)`);
+      return { negated, regex };
+    });
+  return relPath => {
+    const normalized = relPath.replaceAll('\\', '/').replace(/^\/+/, '');
+    let ignored = false;
+    for (const rule of rules) {
+      if (rule.regex.test(normalized)) ignored = !rule.negated;
+    }
+    return ignored;
+  };
+}
+
+function listFilesRecursively(dir, baseDir = dir) {
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listFilesRecursively(fullPath, baseDir));
+    } else if (entry.isFile()) {
+      results.push(relative(baseDir, fullPath).replaceAll('\\', '/'));
+    }
+  }
+  return results.sort();
+}
+
+test('web/.assetsignore excludes TS sources, configs, maps and unbundled CSS from Worker static assets', () => {
+  const webDir = resolve(root, 'web');
+  const ignoreText = readFileSync(resolve(webDir, '.assetsignore'), 'utf8');
+  const isIgnored = compileAssetsIgnore(ignoreText);
+
+  const allowedPublished = new Set(['index.html', 'xct.html', 'xct-use.html']);
+  const files = listFilesRecursively(webDir).filter(file => file !== '.assetsignore');
+  assert.ok(files.length > 0, 'web/ contains static asset files');
+
+  const unignored = [];
+  for (const file of files) {
+    if (isIgnored(file)) continue;
+    unignored.push(file);
+    assert.ok(
+      !/\.(?:ts|mts|map)$/.test(file) && !/(?:^|\/)tsconfig[^/]*\.json$/.test(file),
+      `Source/config/map file "${file}" in web/ is not excluded by web/.assetsignore`,
+    );
+    const isAllowed = allowedPublished.has(file) || /^dist\/[^/]+\.(?:js|css)$/.test(file);
+    assert.ok(
+      isAllowed,
+      `Unexpected publishable file "${file}" in web/ — add to web/.assetsignore or allowlist`,
+    );
+  }
+
+  for (const expectedPublic of allowedPublished) {
+    assert.ok(unignored.includes(expectedPublic), `Expected ${expectedPublic} to remain publishable`);
+  }
+
+  for (const forbidden of [
+    'app.ts',
+    'xct.ts',
+    'xct-feed.ts',
+    'future-module.ts',
+    'future-module.mts',
+    'tsconfig.json',
+    'tsconfig.xct.json',
+    'app.js.map',
+    'dist/app.js.map',
+    'styles.css',
+    'xct.css',
+  ]) {
+    assert.equal(isIgnored(forbidden), true, `Expected ${forbidden} to be ignored by web/.assetsignore`);
+  }
+
+  for (const expectedAllowed of ['index.html', 'xct.html', 'xct-use.html', 'dist/app.js', 'dist/styles.css']) {
+    assert.equal(isIgnored(expectedAllowed), false, `Expected ${expectedAllowed} to remain publishable`);
+  }
 });

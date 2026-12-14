@@ -31,6 +31,7 @@ import {
 } from './observation-values.ts';
 import { defaultTimeZoneForPoint } from './region-hints.ts';
 import { defineStationAdapter, resolveEnvironment } from './server.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 const coverage: Coverage = { kind: 'global' };
@@ -177,6 +178,10 @@ export const HILLTOP_COUNCILS: readonly HilltopCouncilConfig[] = [
 export function hilltopCouncil(slug: string): HilltopCouncilConfig | undefined {
   return HILLTOP_COUNCILS.find(c => c.slug === slug);
 }
+
+const HILLTOP_ALLOWED_HOSTS: readonly string[] = HILLTOP_COUNCILS.map(council =>
+  new URL(council.baseUrl).hostname.toLowerCase(),
+);
 
 function parseHilltopSiteList(text: string): { name: string; latitude: number; longitude: number }[] {
   const sites: { name: string; latitude: number; longitude: number }[] = [];
@@ -340,12 +345,15 @@ export const loadHilltopStation = defineStationAdapter<HilltopStationConfig, Hil
     if (!baseUrl || !siteName) {
       throw new Error(`Hilltop station ${station.nativeId} is missing baseUrl/siteName locator`);
     }
+    const validatedBaseUrl = assertAllowedUpstreamUrl(baseUrl, {
+      allowedHosts: HILLTOP_ALLOWED_HOSTS,
+    });
 
     const to = environment.now();
     const from = new Date(to.getTime() - 48 * 3_600_000);
 
     const fetchMeas = async (measurement: string) => {
-      const url = new URL(baseUrl);
+      const url = new URL(validatedBaseUrl.href);
       url.searchParams.set('Service', 'Hilltop');
       url.searchParams.set('Request', 'GetData');
       url.searchParams.set('Site', siteName);

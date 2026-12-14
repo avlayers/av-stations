@@ -56,6 +56,7 @@ import {
   validTemperatureC,
   windDirection,
 } from './observation-values.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 
 export const WEATHERLINK_BULLETIN_URL = 'https://www.weatherlink.com/bulletin/data';
 export const WEATHERLINK_MAP_DATA_URL = 'https://www.weatherlink.com/map/data';
@@ -63,6 +64,16 @@ export const WEATHERLINK_MAP_STATION_URL = 'https://www.weatherlink.com/map/data
 export const SIERRA_GLIDING_STATIONS_URL = 'https://sierragliding.us/api/stations';
 export const CRESTLINE_WEATHER_API_URL = 'https://crestlinesoaring.org/apis/weather-station-data/';
 export const AVIATIONWX_AIRPORTS_URL = 'https://api.aviationwx.org/v1/airports';
+const WEATHERLINK_ALLOWED_HOSTS: readonly string[] = [
+  'weatherlink.com',
+  '.weatherlink.com',
+  'sierragliding.us',
+  '.sierragliding.us',
+  'crestlinesoaring.org',
+  '.crestlinesoaring.org',
+  'aviationwx.org',
+  '.aviationwx.org',
+];
 const CACHE_TTL_SECONDS = 60;
 
 export type WeatherLinkStationConfig = {
@@ -311,7 +322,13 @@ export const loadWeatherLinkStation = defineStationAdapter<
         : null;
 
     const nowSec = Math.floor(environment.now().getTime() / 1_000);
-    const bulletinBaseUrl = new URL(options.bulletinBaseUrl ?? WEATHERLINK_BULLETIN_URL);
+    const bulletinBaseUrl = assertAllowedUpstreamUrl(
+      options.bulletinBaseUrl ?? WEATHERLINK_BULLETIN_URL,
+      { allowHttpOrigins: [] },
+    );
+    const allowedHosts = options.bulletinBaseUrl
+      ? [bulletinBaseUrl.hostname.toLowerCase(), ...WEATHERLINK_ALLOWED_HOSTS]
+      : WEATHERLINK_ALLOWED_HOSTS;
     const endpoint = sierraId
       ? `https://sierragliding.us/api/station/${encodeURIComponent(sierraId)}/data?start=${nowSec - 7200}&end=${nowSec}&sample=60`
       : crestlineKey
@@ -323,9 +340,12 @@ export const loadWeatherLinkStation = defineStationAdapter<
             : typeof station.locator.endpointUrl === 'string'
               ? station.locator.endpointUrl
               : `${bulletinBaseUrl.toString().replace(/\/$/, '')}/${encodeURIComponent(station.nativeId)}`;
-    const endpointUrl = new URL(endpoint);
+    const endpointUrl = assertAllowedUpstreamUrl(endpoint, {
+      allowedHosts,
+      allowHttpOrigins: [],
+    });
     // Metadata cannot redirect a server credential to an unrelated host.
-    if (cookie && (endpointUrl.protocol !== 'https:' || endpointUrl.origin !== bulletinBaseUrl.origin)) {
+    if (cookie && endpointUrl.origin !== bulletinBaseUrl.origin) {
       throw new Error('WeatherLink authenticated endpoint must use the configured HTTPS origin');
     }
 
@@ -474,8 +494,9 @@ export const loadRealtimeTxtStation = defineStationAdapter<
     if (!url) {
       throw new Error(`realtime_txt station ${station.uid} is missing locator.realtimeUrl`);
     }
+    const parsedUrl = assertAllowedUpstreamUrl(url, { allowHttpOrigins: [] });
     const text = await fetchUpstreamText(environment, {
-      url,
+      url: parsedUrl,
       accept: 'text/plain,*/*',
       cacheKey: `realtime_txt/${station.nativeId}`,
       cacheTtlSeconds: 30,
