@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["xct.ts"]
+  "include": ["app.ts", "xct.ts", "xct-feed.ts"]
 }

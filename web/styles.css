@@ -401,6 +401,11 @@ section {
   color: var(--ink-2);
 }
 
+.badge-error {
+  background: rgba(208, 59, 59, 0.14);
+  color: var(--critical);
+}
+
 @media (max-width: 900px) {
   .replay-layout {
     grid-template-columns: 1fr;
