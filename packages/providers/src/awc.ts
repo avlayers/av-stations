@@ -48,6 +48,10 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 export const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const CACHE_TTL_SECONDS = 120;
 
+export function awcStationCacheKey(nativeId: string): string {
+  return `awc/metar/${nativeId.trim().toUpperCase()}`;
+}
+
 export type AwcStationConfig = {
   readonly station: CatalogueStation;
 };
@@ -177,21 +181,22 @@ export function parseAwcMetarList(
 export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterOptions>({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'NOAA AWC METAR'),
   load: async ({ station }, { environment, options }) => {
+    const normalizedId = station.nativeId.trim().toUpperCase();
     const url = new URL(options.metarUrl ?? AWC_METAR_URL);
-    url.searchParams.set('ids', station.nativeId);
+    url.searchParams.set('ids', normalizedId);
     url.searchParams.set('format', 'json');
 
     const text = await fetchUpstreamText(environment, {
       url,
-      cacheKey: `awc/metar/${station.nativeId}`,
+      cacheKey: awcStationCacheKey(normalizedId),
       cacheTtlSeconds: CACHE_TTL_SECONDS,
-      subject: `AWC METAR ${station.nativeId}`,
+      subject: `AWC METAR ${normalizedId}`,
     });
     const parsed = parseAwcMetarList(text).find(
-      entry => entry.station.nativeId === station.nativeId.toUpperCase(),
+      entry => entry.station.nativeId === normalizedId,
     );
     if (!parsed) {
-      throw new Error(`AWC returned no METAR observation for ${station.nativeId}`);
+      throw new Error(`AWC returned no METAR observation for ${normalizedId}`);
     }
     return {
       reading: parsed.reading,

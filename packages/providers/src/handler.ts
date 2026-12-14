@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { unavailableStation } from '@azohra/meteo.station';
 import {
   loadStationCurrent,
   loadStationFeed,
+  type ResolvedEnvironment,
   type ServerEnvironment,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
@@ -33,8 +35,16 @@ import {
   type RegionCode,
   type SpatialIndex,
 } from '@stations/geography';
-import { cacheIdentity } from './freeflight-observations.ts';
-import { prewarmBatchFeedCache } from './batch.ts';
+import { awcStationCacheKey } from './awc.ts';
+import { customStationConfig, stationMetaFromCatalogue } from './azohra-vendors.ts';
+import { prewarmBatchFeedCache, type BatchPreloadResult } from './batch.ts';
+import {
+  loadSynopticStation,
+  resolveSynopticWithinMinutes,
+  selectSynopticToken,
+  synopticStationCacheKey,
+} from './cwop.ts';
+import { cacheIdentity, credentialCacheScope } from './freeflight-observations.ts';
 import { createStationCache, type StationCachePolicy, type StationCacheResult, type StationRequestContext } from './station-cache.ts';
 import { toLiveCatalogueDocument } from './live-catalogue.ts';
 import { toStationConfigs } from './registry.ts';
@@ -55,6 +65,22 @@ export interface StationsApiHandlerOptions {
   readonly maxHistoryHours?: number;
   readonly corsOrigin?: string;
   readonly cachePolicy?: StationCachePolicy;
+  readonly synopticWithinMinutes?: number;
+}
+
+function withPreloadedCache(
+  environment: ResolvedEnvironment,
+  cacheKey: string,
+  payload: string,
+): ResolvedEnvironment {
+  const underlying = environment.cache;
+  return {
+    ...environment,
+    cache: {
+      get: key => (key === cacheKey ? Promise.resolve(payload) : underlying.get(key)),
+      put: (key, value, ttlSeconds) => underlying.put(key, value, ttlSeconds),
+    },
+  };
 }
 
 function parseNearParam(
@@ -180,6 +206,9 @@ export function createStationsApiHandler(
       (!Number.isFinite(options.maxHistoryHours) || options.maxHistoryHours <= 0)) {
     throw new Error('maxHistoryHours must be a positive finite number');
   }
+  const synopticWithinMinutes = resolveSynopticWithinMinutes(options.synopticWithinMinutes);
+  const selectedSynoptic = selectSynopticToken(options.credentials, 'live');
+  const synopticScope = selectedSynoptic ? credentialCacheScope(selectedSynoptic.token) : null;
   const normalizedBase = options.basePath
     ? options.basePath.endsWith('/')
       ? options.basePath.slice(0, -1)
@@ -188,7 +217,9 @@ export function createStationsApiHandler(
 
   let cachedIndex: CachedCatalogueIndex | null = null;
   const stationCache = createStationCache(options.environment, options.cachePolicy);
-  const cacheScope = cacheIdentity(JSON.stringify([options.credentials ?? {}, options.cachePolicy ?? {}]));
+  const cacheScope = cacheIdentity(
+    JSON.stringify([options.credentials ?? {}, options.cachePolicy ?? {}, synopticWithinMinutes]),
+  );
   const stationKeys = new WeakMap<CatalogueStation, Promise<string>>();
   const feedRequests = new AsyncLocalStorage<{ stations: StationConfigInput[]; primaryStationId?: string }>();
   const delegate = createStationFeedHandler({
@@ -589,9 +620,26 @@ export function createStationsApiHandler(
     const currentRoute = pathname.endsWith('/current');
     const tracked = isFeedRoute || currentRoute;
     const results: StationCacheResult[] = [];
-    const batches = new Map<string, Promise<void>>();
+    const batches = new Map<string, Promise<BatchPreloadResult>>();
     const configs = toStationConfigs(capped, options.credentials);
-    const stationConfigs: StationConfigInput[] = tracked ? configs.map((config, i) => ({
+    const stationConfigs: StationConfigInput[] = tracked ? configs.map((rawConfig, i) => {
+      const station = capped[i]!;
+      const feedStation =
+        station.shortName && station.shortName !== station.name
+          ? { ...station, name: station.shortName }
+          : station;
+      const config =
+        station.vendor === 'synoptic' &&
+        options.synopticWithinMinutes !== undefined &&
+        selectedSynoptic
+          ? customStationConfig(feedStation, ({ environment, historyHours, mode }) =>
+              loadSynopticStation(
+                { station: feedStation, token: selectedSynoptic.token },
+                { environment, historyHours, mode, withinMinutes: synopticWithinMinutes },
+              ),
+            )
+          : rawConfig;
+      return {
       vendor: 'custom' as const,
       id: config.id,
       name: config.name,
@@ -601,7 +649,6 @@ export function createStationsApiHandler(
       timeZone: config.timeZone,
       pageUrl: config.pageUrl,
       load: async loadContext => {
-        const station = capped[i]!;
         const mode = includeHistory === false ? 'current' : loadContext.mode;
         let identity = stationKeys.get(station);
         if (!identity) {
@@ -610,15 +657,47 @@ export function createStationsApiHandler(
         }
         const key = `station/v1/${await cacheScope}/${catalogueDoc.generatedAt}/${await identity}/${mode}/${mode === 'full' ? loadContext.historyHours : ''}`;
         const result = await stationCache.read(key, station, async () => {
-          const environment = loadContext.environment;
+          let environment = loadContext.environment;
           // Only cache misses enter this vendor barrier; other vendors start immediately.
           if (station.vendor === 'awc' || station.vendor === 'synoptic') {
             let batch = batches.get(station.vendor);
             if (!batch) {
-              batch = prewarmBatchFeedCache(capped.filter(s => s.vendor === station.vendor), options.credentials, environment);
+              batch = prewarmBatchFeedCache(
+                capped.filter(s => s.vendor === station.vendor),
+                options.credentials,
+                environment,
+                { context, synopticWithinMinutes },
+              );
               batches.set(station.vendor, batch);
             }
-            await batch;
+            const preloaded = await batch;
+            const normalizedId = station.nativeId.trim().toUpperCase();
+            const preloadedText = preloaded.rowsByNativeId.get(normalizedId);
+            if (preloadedText !== undefined) {
+              const cacheKey =
+                station.vendor === 'awc'
+                  ? awcStationCacheKey(normalizedId)
+                  : synopticScope
+                    ? synopticStationCacheKey(await synopticScope, synopticWithinMinutes, normalizedId)
+                    : null;
+              if (cacheKey) {
+                environment = withPreloadedCache(environment, cacheKey, preloadedText);
+              }
+            } else if (preloaded.sharedFailure) {
+              const sourceLabel =
+                station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
+              return unavailableStation(
+                stationMetaFromCatalogue(feedStation, sourceLabel),
+                preloaded.sharedFailure.reason,
+              );
+            } else if (preloaded.absentIds.has(normalizedId)) {
+              const sourceLabel =
+                station.vendor === 'awc' ? 'NOAA AWC METAR' : 'Synoptic / MesoWest';
+              return unavailableStation(
+                stationMetaFromCatalogue(feedStation, sourceLabel),
+                'contract_break',
+              );
+            }
           }
           const loadOptions = { stations: [config], environment, historyHours: loadContext.historyHours };
           const loaded = mode === 'current'
@@ -629,7 +708,8 @@ export function createStationsApiHandler(
         results.push(result);
         return result.station;
       },
-    })) : configs;
+    };
+    }) : configs;
     // Selection resolves aliases; the delegate must receive the canonical ID too.
     const stationParam = url.searchParams.get('station');
     if (stationParam && byUid.has(stationParam.trim())) {
