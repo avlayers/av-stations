@@ -9,7 +9,9 @@ import {
 } from '@azohra/meteo.station/server';
 import { createStationFeedHandler } from './server.ts';
 import {
+  DEFAULT_GEOJSON_STREAM_BATCH_SIZE,
   catalogueToGeoJson,
+  catalogueToGeoJsonStream,
   defaultCategoryForVendor,
   defaultPlaceForStation,
   feedToGeoJson,
@@ -20,6 +22,7 @@ import {
   LIVE_CATALOGUE_PROFILE,
   parseStationFeedJson,
   toPublicCatalogueStation,
+  type CataloguePagination,
   type CatalogueStation,
   type StationCatalogueDocument,
   type StationCategory,
@@ -57,6 +60,7 @@ import type { ProviderCredentials } from './types.ts';
 export type { StationCachePolicy, StationRequestContext } from './station-cache.ts';
 
 export const DEFAULT_MAX_FEED_STATIONS = 25;
+export const DEFAULT_MAX_MEMOIZED_CATALOGUE_STATIONS = 5_000;
 
 export interface StationsApiHandlerOptions {
   readonly catalogue:
@@ -70,6 +74,13 @@ export interface StationsApiHandlerOptions {
   readonly corsOrigin?: string;
   readonly cachePolicy?: StationCachePolicy;
   readonly synopticWithinMinutes?: number;
+  /**
+   * Maximum station count for which unfiltered catalogue responses memoize
+   * full serialized byte buffers in memory. Above this threshold, unfiltered
+   * responses stream chunk-by-chunk without retaining whole-catalogue buffers
+   * on the isolate heap. Set to `0` to disable byte memoization completely.
+   */
+  readonly maxMemoizedCatalogueStations?: number;
 }
 
 function withPreloadedCache(
@@ -133,6 +144,156 @@ function parseStrictCsvFilter<T extends string>(
 }
 
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+
+function base64UrlDecode(text: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/u.test(text)) return null;
+  const padded =
+    text.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (text.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeCatalogueCursor(revision: string, offset: number): string {
+  if (!revision || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new RangeError('Invalid catalogue cursor arguments');
+  }
+  return base64UrlEncode(utf8Encoder.encode(JSON.stringify({ v: 1, rev: revision, offset })));
+}
+
+export function decodeCatalogueCursor(
+  raw: string,
+): { readonly revision: string; readonly offset: number } | null {
+  const bytes = base64UrlDecode(raw);
+  if (!bytes) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(utf8Decoder.decode(bytes));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  if (
+    record.v !== 1 ||
+    typeof record.rev !== 'string' ||
+    record.rev.length === 0 ||
+    typeof record.offset !== 'number' ||
+    !Number.isSafeInteger(record.offset) ||
+    record.offset < 0
+  ) {
+    return null;
+  }
+  return { revision: record.rev, offset: record.offset };
+}
+
+function* liveStationsIterable(
+  stations: readonly CatalogueStation[],
+  liveVendors: ReadonlySet<StationVendor>,
+): Iterable<CatalogueStation> {
+  for (const station of stations) {
+    if (liveVendors.has(station.vendor)) {
+      yield station;
+    }
+  }
+}
+
+function catalogueDocumentToJsonStream(
+  doc: Pick<StationCatalogueDocument, 'schemaVersion' | 'generatedAt' | 'regions'>,
+  stations: Iterable<CatalogueStation>,
+  options: {
+    readonly batchSize?: number;
+    readonly mapStation?: (station: CatalogueStation) => CatalogueStation;
+    readonly pagination?: CataloguePagination;
+  } = {},
+): ReadableStream<Uint8Array> {
+  const batchSize = options.batchSize ?? DEFAULT_GEOJSON_STREAM_BATCH_SIZE;
+  const mapStation = options.mapStation;
+  const paginationPart = options.pagination
+    ? `,"pagination":${JSON.stringify(options.pagination)}`
+    : '';
+  const header =
+    `{"schemaVersion":${JSON.stringify(doc.schemaVersion)},"generatedAt":${JSON.stringify(doc.generatedAt)},"regions":${JSON.stringify(doc.regions)}${paginationPart},"stations":[`;
+  let iterator: Iterator<CatalogueStation> | null = null;
+  let headerSent = false;
+  let emittedCount = 0;
+
+  return new ReadableStream<Uint8Array>({
+    start() {
+      iterator = stations[Symbol.iterator]();
+    },
+    pull(controller) {
+      if (!iterator) {
+        controller.close();
+        return;
+      }
+      const parts: string[] = [];
+      if (!headerSent) {
+        parts.push(header);
+        headerSent = true;
+      }
+      let batchCount = 0;
+      let done = false;
+      while (batchCount < batchSize) {
+        const next = iterator.next();
+        if (next.done) {
+          done = true;
+          break;
+        }
+        const station = mapStation ? mapStation(next.value) : next.value;
+        const stationJson = JSON.stringify(station);
+        if (emittedCount > 0) {
+          parts.push(',', stationJson);
+        } else {
+          parts.push(stationJson);
+        }
+        emittedCount += 1;
+        batchCount += 1;
+      }
+      if (done) {
+        parts.push(']}');
+        iterator = null;
+      }
+      controller.enqueue(utf8Encoder.encode(parts.join('')));
+      if (done) {
+        controller.close();
+      }
+    },
+    cancel() {
+      if (iterator?.return) {
+        iterator.return();
+      }
+      iterator = null;
+    },
+  });
+}
+
+function streamResponse(
+  createStream: () => ReadableStream<Uint8Array>,
+  status: number,
+  corsOrigin: string,
+  isHead: boolean,
+  extraHeaders?: HeadersInit,
+): Response {
+  const headers = buildResponseHeaders(corsOrigin, extraHeaders);
+  return new Response(isHead ? null : createStream(), { status, headers });
+}
 
 function buildResponseHeaders(corsOrigin: string, extraHeaders?: HeadersInit): Headers {
   const headers = new Headers({
@@ -204,6 +365,11 @@ export function createStationsApiHandler(
   const maxFeedStations = options.maxFeedStations ?? DEFAULT_MAX_FEED_STATIONS;
   if (!Number.isSafeInteger(maxFeedStations) || maxFeedStations <= 0) {
     throw new Error('maxFeedStations must be a positive safe integer');
+  }
+  const maxMemoizedCatalogueStations =
+    options.maxMemoizedCatalogueStations ?? DEFAULT_MAX_MEMOIZED_CATALOGUE_STATIONS;
+  if (!Number.isSafeInteger(maxMemoizedCatalogueStations) || maxMemoizedCatalogueStations < 0) {
+    throw new Error('maxMemoizedCatalogueStations must be a non-negative safe integer');
   }
   if (options.maxHistoryHours !== undefined &&
       (!Number.isFinite(options.maxHistoryHours) || options.maxHistoryHours <= 0)) {
@@ -278,7 +444,9 @@ export function createStationsApiHandler(
   function toCachedPublicStation(
     indexed: CachedCatalogueIndex,
     station: CatalogueStation,
+    allowMemoize: boolean,
   ): CatalogueStation {
+    if (!allowMemoize) return toPublicCatalogueStation(station);
     let pub = indexed.publicByRef.get(station);
     if (!pub) {
       pub = toPublicCatalogueStation(station);
@@ -290,7 +458,9 @@ export function createStationsApiHandler(
   function toCachedLiveStation(
     indexed: CachedCatalogueIndex,
     station: CatalogueStation,
+    allowMemoize: boolean,
   ): CatalogueStation {
+    if (!allowMemoize) return toLiveCatalogueStation(station);
     let live = indexed.liveByRef.get(station);
     if (!live) {
       live = toLiveCatalogueStation(station);
@@ -380,6 +550,7 @@ export function createStationsApiHandler(
       url.searchParams.has('bbox') ||
       url.searchParams.has('near') ||
       url.searchParams.has('limit') ||
+      url.searchParams.has('cursor') ||
       url.searchParams.has('country') ||
       url.searchParams.has('vendor') ||
       url.searchParams.has('category') ||
@@ -388,20 +559,35 @@ export function createStationsApiHandler(
       url.searchParams.has('launch');
     const isUnfilteredCatalogueQuery =
       isCatalogueRoute && !hasSelectionFilter && profileParam === null;
+    const allowMemoize = catalogueDoc.stations.length <= maxMemoizedCatalogueStations;
 
     // `profile=live` serves the lean wind-only catalogue for hosts without R2
     // (local explorer, self-hosted Worker). Only the unfiltered, JSON variant
-    // returns the memoized whole-document bytes; filtered or GeoJSON requests
-    // fall through to `selectStations()` against the live station set.
+    // returns memoized bytes when below the memoization threshold; larger
+    // catalogues stream chunk-by-chunk to keep isolate heap bounded.
     if (isCatalogueRoute && liveOnly && !hasSelectionFilter &&
         (url.searchParams.get('format') ?? 'json') === 'json') {
-      const liveDocument = indexed.liveDocument ?? (indexed.liveDocument = toLiveCatalogueDocument(catalogueDoc));
-      if (!indexed.liveCatalogueBytes) {
-        indexed.liveCatalogueBytes = utf8Encoder.encode(JSON.stringify(liveDocument));
+      if (allowMemoize) {
+        const liveDocument = indexed.liveDocument ?? (indexed.liveDocument = toLiveCatalogueDocument(catalogueDoc));
+        if (!indexed.liveCatalogueBytes) {
+          indexed.liveCatalogueBytes = utf8Encoder.encode(JSON.stringify(liveDocument));
+        }
+        return rawBytesResponse(indexed.liveCatalogueBytes, 200, corsOrigin, isHead, {
+          'Cache-Control': 'public, max-age=300',
+        });
       }
-      return rawBytesResponse(indexed.liveCatalogueBytes, 200, corsOrigin, isHead, {
-        'Cache-Control': 'public, max-age=300',
-      });
+      return streamResponse(
+        () =>
+          catalogueDocumentToJsonStream(
+            catalogueDoc,
+            liveStationsIterable(catalogueDoc.stations, liveVendors),
+            { mapStation: toLiveCatalogueStation },
+          ),
+        200,
+        corsOrigin,
+        isHead,
+        { 'Cache-Control': 'public, max-age=300' },
+      );
     }
 
     if (isUnfilteredCatalogueQuery) {
@@ -419,39 +605,73 @@ export function createStationsApiHandler(
           },
         });
       }
-      if (!indexed.fullPublicStations) {
-        indexed.fullPublicStations = catalogueDoc.stations.map(s =>
-          toCachedPublicStation(indexed, s),
+      if (format === 'geojson') {
+        if (allowMemoize) {
+          if (!indexed.fullPublicStations) {
+            indexed.fullPublicStations = catalogueDoc.stations.map(s =>
+              toCachedPublicStation(indexed, s, true),
+            );
+          }
+          if (!indexed.fullCatalogueGeoJsonBytes) {
+            indexed.fullCatalogueGeoJsonBytes = utf8Encoder.encode(
+              JSON.stringify(
+                catalogueToGeoJson(indexed.fullPublicStations, catalogueDoc.generatedAt),
+              ),
+            );
+          }
+          return rawBytesResponse(
+            indexed.fullCatalogueGeoJsonBytes,
+            200,
+            corsOrigin,
+            isHead,
+            {
+              'Content-Type': 'application/geo+json; charset=utf-8',
+              'Cache-Control': 'public, max-age=300',
+              ETag: routeEtag,
+            },
+          );
+        }
+        return streamResponse(
+          () => catalogueToGeoJsonStream(catalogueDoc.stations, catalogueDoc.generatedAt),
+          200,
+          corsOrigin,
+          isHead,
+          {
+            'Content-Type': 'application/geo+json; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            ETag: routeEtag,
+          },
         );
       }
-      if (format === 'geojson') {
-        if (!indexed.fullCatalogueGeoJsonBytes) {
-          indexed.fullCatalogueGeoJsonBytes = utf8Encoder.encode(
-            JSON.stringify(
-              catalogueToGeoJson(indexed.fullPublicStations, catalogueDoc.generatedAt),
-            ),
+      if (allowMemoize) {
+        if (!indexed.fullPublicStations) {
+          indexed.fullPublicStations = catalogueDoc.stations.map(s =>
+            toCachedPublicStation(indexed, s, true),
+          );
+        }
+        if (!indexed.fullCatalogueJsonBytes) {
+          indexed.fullCatalogueJsonBytes = utf8Encoder.encode(
+            JSON.stringify({
+              schemaVersion: catalogueDoc.schemaVersion,
+              generatedAt: catalogueDoc.generatedAt,
+              regions: catalogueDoc.regions,
+              stations: indexed.fullPublicStations,
+            }),
           );
         }
         return rawBytesResponse(
-          indexed.fullCatalogueGeoJsonBytes,
+          indexed.fullCatalogueJsonBytes,
           200,
           corsOrigin,
           isHead,
           { 'Cache-Control': 'public, max-age=300', ETag: routeEtag },
         );
       }
-      if (!indexed.fullCatalogueJsonBytes) {
-        indexed.fullCatalogueJsonBytes = utf8Encoder.encode(
-          JSON.stringify({
-            schemaVersion: catalogueDoc.schemaVersion,
-            generatedAt: catalogueDoc.generatedAt,
-            regions: catalogueDoc.regions,
-            stations: indexed.fullPublicStations,
+      return streamResponse(
+        () =>
+          catalogueDocumentToJsonStream(catalogueDoc, catalogueDoc.stations, {
+            mapStation: toPublicCatalogueStation,
           }),
-        );
-      }
-      return rawBytesResponse(
-        indexed.fullCatalogueJsonBytes,
         200,
         corsOrigin,
         isHead,
@@ -461,7 +681,14 @@ export function createStationsApiHandler(
 
     const selectStations = (
       defaultLimit?: number,
-    ): { readonly stations: readonly CatalogueStation[]; readonly unknownCount: number } | { error: string } => {
+      selectOptions: { readonly applyLimit?: boolean } = {},
+    ):
+      | {
+          readonly stations: readonly CatalogueStation[];
+          readonly limit: number | undefined;
+          readonly unknownCount: number;
+        }
+      | { error: string } => {
       const idsParam = url.searchParams.get('ids');
       const stationParam = url.searchParams.get('station');
       const bboxParam = url.searchParams.get('bbox');
@@ -592,38 +819,117 @@ export function createStationsApiHandler(
       }
 
       return {
-        stations: limit !== undefined ? candidates.slice(0, limit) : candidates,
+        stations:
+          selectOptions.applyLimit === false || limit === undefined
+            ? candidates
+            : candidates.slice(0, limit),
+        limit,
         unknownCount,
       };
     };
 
     if (isCatalogueRoute) {
-      const selected = selectStations();
+      const cursorParam = url.searchParams.get('cursor');
+      let decodedCursor: { readonly revision: string; readonly offset: number } | null = null;
+      if (cursorParam !== null) {
+        decodedCursor = decodeCatalogueCursor(cursorParam);
+        if (!decodedCursor) {
+          return jsonResponse({ error: 'invalid cursor' }, 400, corsOrigin, isHead);
+        }
+        if (decodedCursor.revision !== catalogueDoc.generatedAt) {
+          return jsonResponse(
+            {
+              error: 'catalogue revision mismatch',
+              code: 'CATALOGUE_REVISION_MISMATCH',
+              cursorRevision: decodedCursor.revision,
+              currentRevision: catalogueDoc.generatedAt,
+              action:
+                'Restart pagination without the cursor parameter to traverse the current catalogue revision.',
+            },
+            409,
+            corsOrigin,
+            isHead,
+            {
+              'Cache-Control': 'no-store',
+              'X-Station-Catalogue-Revision': catalogueDoc.generatedAt,
+              'Access-Control-Expose-Headers': 'X-Station-Catalogue-Revision',
+            },
+          );
+        }
+      }
+      const selected = selectStations(undefined, { applyLimit: false });
       if ('error' in selected) {
         return jsonResponse({ error: selected.error }, 400, corsOrigin, isHead);
       }
-      const projectedStations = liveOnly
-        ? selected.stations.map(s => toCachedLiveStation(indexed, s))
-        : selected.stations.map(s => toCachedPublicStation(indexed, s));
-      const format = url.searchParams.get('format') ?? 'json';
-      const document = {
-        schemaVersion: catalogueDoc.schemaVersion,
-        generatedAt: catalogueDoc.generatedAt,
-        regions: catalogueDoc.regions,
-        stations: projectedStations,
+      const offset = decodedCursor?.offset ?? 0;
+      const total = selected.stations.length;
+      const isPaginated = cursorParam !== null || selected.limit !== undefined;
+      const pageStations =
+        selected.limit !== undefined
+          ? selected.stations.slice(offset, offset + selected.limit)
+          : offset > 0
+            ? selected.stations.slice(offset)
+            : selected.stations;
+      const nextOffset = offset + pageStations.length;
+      const nextCursor =
+        isPaginated && nextOffset < total
+          ? encodeCatalogueCursor(catalogueDoc.generatedAt, nextOffset)
+          : null;
+      const pagination: CataloguePagination | undefined = isPaginated
+        ? {
+            revision: catalogueDoc.generatedAt,
+            offset,
+            limit: selected.limit ?? null,
+            total,
+            nextCursor,
+          }
+        : undefined;
+      const extraHeaders: Record<string, string> = {
+        'Cache-Control': 'public, max-age=300',
       };
+      if (pagination) {
+        extraHeaders['X-Station-Catalogue-Revision'] = catalogueDoc.generatedAt;
+        extraHeaders['X-Catalogue-Total'] = String(total);
+        if (nextCursor !== null) {
+          extraHeaders['X-Catalogue-Next-Cursor'] = nextCursor;
+          extraHeaders['Access-Control-Expose-Headers'] =
+            'X-Station-Catalogue-Revision, X-Catalogue-Total, X-Catalogue-Next-Cursor';
+        } else {
+          extraHeaders['Access-Control-Expose-Headers'] =
+            'X-Station-Catalogue-Revision, X-Catalogue-Total';
+        }
+      }
+      const format = url.searchParams.get('format') ?? 'json';
       if (format === 'geojson') {
-        return jsonResponse(
-          catalogueToGeoJson(document.stations, document.generatedAt),
+        extraHeaders['Content-Type'] = 'application/geo+json; charset=utf-8';
+        return streamResponse(
+          () =>
+            catalogueToGeoJsonStream(pageStations, catalogueDoc.generatedAt, {
+              mapStation: liveOnly
+                ? (s: CatalogueStation) => toCachedLiveStation(indexed, s, allowMemoize)
+                : undefined,
+              pagination,
+            }),
           200,
           corsOrigin,
           isHead,
-          { 'Cache-Control': 'public, max-age=300' },
+          extraHeaders,
         );
       }
-      return jsonResponse(document, 200, corsOrigin, isHead, {
-        'Cache-Control': 'public, max-age=300',
-      });
+      const mapStation = liveOnly
+        ? (s: CatalogueStation) => toCachedLiveStation(indexed, s, allowMemoize)
+        : (s: CatalogueStation) => toCachedPublicStation(indexed, s, allowMemoize);
+      return streamResponse(
+        () =>
+          catalogueDocumentToJsonStream(catalogueDoc, pageStations, {
+            mapStation,
+            pagination,
+          }),
+        200,
+        corsOrigin,
+        isHead,
+        extraHeaders,
+      );
     }
 
     const selected = selectStations(isFeedRoute ? undefined : 1);

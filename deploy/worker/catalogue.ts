@@ -8,8 +8,8 @@ import { withDeadline } from './deadline.ts';
  *   memory for the API handler and never sent to clients.
  * - `json` / `geojson`: sanitized public documents, streamed verbatim for the
  *   unfiltered `/catalogue` route so the Worker never materialises them.
- * - `live`: the lean wind-only catalogue, streamed pre-gzipped with
- *   `Content-Encoding: gzip`.
+ * - `live` / `liveGeojson`: the lean wind-only catalogue (JSON and GeoJSON),
+ *   streamed pre-gzipped with `Content-Encoding: gzip`.
  */
 export function catalogueKeys(prefix: string) {
   return {
@@ -17,6 +17,7 @@ export function catalogueKeys(prefix: string) {
     json: `${prefix}.public.json`,
     geojson: `${prefix}.public.geojson`,
     live: `${prefix}.live.json.gz`,
+    liveGeojson: `${prefix}.live.geojson.gz`,
   } as const;
 }
 
@@ -34,6 +35,7 @@ export function revisionCatalogueKeys(prefix: string, revisionId: string) {
     json: `${base}/stations.public.json`,
     geojson: `${base}/stations.public.geojson`,
     live: `${base}/stations.live.json.gz`,
+    liveGeojson: `${base}/stations.live.geojson.gz`,
   } as const;
 }
 
@@ -42,6 +44,7 @@ export interface CatalogueRevisionKeys {
   readonly json: string;
   readonly geojson: string;
   readonly live: string;
+  readonly liveGeojson?: string;
 }
 
 export interface CatalogueRevisionPointer {
@@ -56,7 +59,7 @@ export interface CatalogueManifest extends CatalogueRevisionPointer {
   readonly previous?: CatalogueRevisionPointer | null;
 }
 
-export type PublicCatalogueKind = 'json' | 'geojson' | 'live';
+export type PublicCatalogueKind = 'json' | 'geojson' | 'live' | 'liveGeojson';
 
 /** Content coding a stored object carries, so the Worker can echo it. */
 function contentEncodingForKey(key: string): string | null {
@@ -312,7 +315,9 @@ export function createRevisionedCatalogue(options: RevisionedCatalogueOptions) {
     context?: BackgroundTasks,
   ): Promise<PublicCatalogueObject | null> {
     const keys = await resolveKeys(context);
-    return getPublicCatalogueObject(options.store, keys[kind], ifNoneMatch);
+    const key = keys[kind];
+    if (!key) return null;
+    return getPublicCatalogueObject(options.store, key, ifNoneMatch);
   }
 
   return { resolveKeys, loadHydrated, getPublicObject };
@@ -338,6 +343,9 @@ export function parseCatalogueManifest(text: string): CatalogueManifest {
     if (typeof keys[field] !== 'string' || !keys[field]) {
       throw new Error(`Catalogue manifest is missing key "${field}"`);
     }
+  }
+  if (keys.liveGeojson !== undefined && (typeof keys.liveGeojson !== 'string' || !keys.liveGeojson)) {
+    throw new Error('Catalogue manifest has invalid key "liveGeojson"');
   }
   return parsed as CatalogueManifest;
 }

@@ -33,12 +33,13 @@ function fakeStore(initial) {
   return store;
 }
 
-test('catalogueKeys derives the four object keys from the configured prefix', () => {
+test('catalogueKeys derives the five object keys from the configured prefix', () => {
   assert.deepEqual(catalogueKeys('catalogue/stations'), {
     hydrated: 'catalogue/stations.hydrated.json',
     json: 'catalogue/stations.public.json',
     geojson: 'catalogue/stations.public.geojson',
     live: 'catalogue/stations.live.json.gz',
+    liveGeojson: 'catalogue/stations.live.geojson.gz',
   });
 });
 

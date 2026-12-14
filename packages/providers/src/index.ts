@@ -347,7 +347,10 @@ export {
 
 export {
   DEFAULT_MAX_FEED_STATIONS,
+  DEFAULT_MAX_MEMOIZED_CATALOGUE_STATIONS,
   createStationsApiHandler,
+  decodeCatalogueCursor,
+  encodeCatalogueCursor,
   type StationsApiHandlerOptions,
   type StationCachePolicy,
   type StationRequestContext,
