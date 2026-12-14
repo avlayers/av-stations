@@ -51,7 +51,8 @@ import {
   type StationCategory,
 } from '@stations/contracts';
 import { bearingDeg, distanceKm, type Position } from '@stations/geography';
-import { loadNearbyWind, observationAgeMs, type NearbyWindObservation } from './xct-feed.ts';
+import { loadNearbyWind, observationAgeMs } from './xct-feed.ts';
+import { mergeXctPollResult, type RetainedObservation } from './live-state.ts';
 
 declare global {
   interface Window {
@@ -191,7 +192,6 @@ let altDragging = false;
 /** True while the slider's min, max, or value are being written from code. */
 let altSyncing = false;
 let debugPosition: Position | null = null;
-type RetainedObservation = NearbyWindObservation & { refreshFailed: boolean };
 const liveByUid = new Map<string, RetainedObservation>();
 let feedOnline: boolean | null = null;
 let geoError: string | null = null;
@@ -1226,22 +1226,8 @@ async function pollFeed(): Promise<void> {
       if (pageIsVisible()) markFeedFailed();
       return;
     }
-    const candidates = new Set(result.candidateUids);
-    const failed = new Set(result.failedUids);
-    const refreshed = new Set(result.observations.map(entry => entry.station.id));
-    for (const [uid, entry] of liveByUid) {
-      // Keep only failed candidates' last good observations, with their ORIGINAL
-      // time anchor. A successful expiry or new search never resurrects old data.
-      if (!candidates.has(uid) || (!failed.has(uid) && !refreshed.has(uid)) ||
-          observationAgeMs(entry) > parseMaxAgeMs()) liveByUid.delete(uid);
-      else entry.refreshFailed = failed.has(uid);
-    }
-    for (const entry of result.observations) {
-      if (observationAgeMs(entry) <= parseMaxAgeMs()) {
-        liveByUid.set(entry.station.id, { ...entry, refreshFailed: false });
-      } else liveByUid.delete(entry.station.id);
-    }
-    partialFailureCount = failed.size;
+    mergeXctPollResult(liveByUid, result, parseMaxAgeMs());
+    partialFailureCount = new Set(result.failedUids).size;
     coverageLimited = result.coverageLimited;
     setOnlineState(result.feedErrors.length === 0);
     if (result.feedErrors.length > 0) scheduleFeedRetry();

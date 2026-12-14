@@ -15,6 +15,7 @@ import {
   type CatalogueIndex,
 } from '@stations/client';
 import {
+  MAX_FUTURE_SKEW_MS,
   STATION_SCHEMA_VERSION,
   compassDirection,
   defaultCategoryForVendor,
@@ -24,12 +25,12 @@ import {
   pilotFreshnessThresholds,
   speedFromMps,
   type CatalogueStation,
-  type Station,
   type StationCategory,
   type StationFeed,
   type StationVendor,
 } from '@stations/contracts';
 import { normalizeLongitude, type Bounds, type RegionCode } from '@stations/geography';
+import { mergeExplorerLiveReading, type LiveReadingEntry } from './live-state.ts';
 
 setWorkerUrl('/dist/maplibre-gl-worker.js');
 
@@ -87,14 +88,6 @@ const CATEGORY_ORDER: Record<StationCategory, number> = {
 const TABLE_ROW_LIMIT = 60;
 const POLL_BATCH_SIZE = 30;
 const FRESHNESS_TICK_MS = 30_000;
-
-interface LiveReadingEntry {
-  readonly station: Station;
-  readonly servedAt: string;
-  /** Monotonic performance.now() timestamp at receipt, immune to device clock skew. */
-  readonly receivedAtMs: number;
-  readonly refreshFailed: boolean;
-}
 
 const client = createStationsClient({ baseUrl: '/api/stations' });
 
@@ -188,7 +181,7 @@ function anchoredObservationAgeMs(
   nowMs = performance.now(),
 ): number {
   const serverAgeMs = Date.parse(servedAt) - Date.parse(observedAt);
-  if (!Number.isFinite(serverAgeMs)) return Infinity;
+  if (!Number.isFinite(serverAgeMs) || serverAgeMs < -MAX_FUTURE_SKEW_MS) return Infinity;
   return Math.max(0, serverAgeMs) + Math.max(0, nowMs - receivedAtMs);
 }
 
@@ -649,16 +642,23 @@ async function selectStation(uid: string, panToStation = false) {
 
   const loadedStation = result.data.stations[0];
   if (loadedStation) {
-    const entry: LiveReadingEntry = {
+    const merged = mergeExplorerLiveReading(liveReadingsByUid.get(station.uid), {
       station: loadedStation,
       servedAt: result.data.servedAt,
       receivedAtMs,
       refreshFailed: false,
-    };
+    });
     failedPollUids.delete(station.uid);
-    liveReadingsByUid.set(station.uid, entry);
-    renderStationsTable(receivedAtMs);
-    renderSelectedStationCard(station, entry, receivedAtMs);
+    if (merged) {
+      liveReadingsByUid.set(station.uid, merged);
+      renderStationsTable(receivedAtMs);
+      renderSelectedStationCard(station, merged, receivedAtMs);
+    } else {
+      liveReadingsByUid.delete(station.uid);
+      renderStationsTable(receivedAtMs);
+      renderSelectedStationMeta(station, undefined, receivedAtMs);
+      liveCardMount.textContent = 'Live observation rejected (invalid timestamp).';
+    }
   }
 }
 
@@ -701,21 +701,18 @@ async function pollVisibleStations() {
       for (const st of result.data.stations) {
         returnedIds.add(st.id);
         failedPollUids.delete(st.id);
-        const existing = liveReadingsByUid.get(st.id);
-        const mergedStation: Station =
-          st.status === 'ok' &&
-          st.history === null &&
-          existing?.station.status === 'ok' &&
-          existing.station.history !== null
-            ? { ...st, history: existing.station.history }
-            : st;
-        liveReadingsByUid.set(st.id, {
-          station: mergedStation,
+        const merged = mergeExplorerLiveReading(liveReadingsByUid.get(st.id), {
+          station: st,
           servedAt: result.data.servedAt,
           receivedAtMs,
           refreshFailed: false,
         });
-        polledCount += 1;
+        if (merged) {
+          liveReadingsByUid.set(st.id, merged);
+          polledCount += 1;
+        } else {
+          liveReadingsByUid.delete(st.id);
+        }
       }
       for (const station of batch) {
         if (!returnedIds.has(station.uid)) {
