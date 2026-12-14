@@ -48,13 +48,13 @@ export function summarizeCatalogueMetrics(catalogue, { launchCoverageKm = DEFAUL
     const ctx = station.launchContext;
     if (
       ctx &&
-      typeof ctx.slug === 'string' &&
-      ctx.slug.length > 0 &&
+      typeof ctx.nearestLaunchSlug === 'string' &&
+      ctx.nearestLaunchSlug.length > 0 &&
       typeof ctx.distanceKm === 'number' &&
       Number.isFinite(ctx.distanceKm) &&
       ctx.distanceKm <= launchCoverageKm
     ) {
-      coveredLaunchSlugs.add(ctx.slug);
+      coveredLaunchSlugs.add(ctx.nearestLaunchSlug);
     }
   }
 
@@ -102,18 +102,30 @@ export function evaluatePublicationGates({
   if (manifest?.vendorRuns && typeof manifest.vendorRuns === 'object') {
     for (const [vendor, run] of Object.entries(manifest.vendorRuns)) {
       if (!run || typeof run !== 'object') continue;
+      const diagnostics = Array.isArray(run.diagnostics) ? run.diagnostics : [];
+      const hasQueryFailureOutcome = diagnostics.some(
+        d => d && typeof d.outcome === 'string' && d.outcome !== 'ok' && d.outcome !== 'empty_valid',
+      );
+      const candCount = candidateMetrics.countsByVendor[vendor] ?? 0;
+      const baseCount = baselineMetrics ? (baselineMetrics.countsByVendor[vendor] ?? 0) : null;
+      const isZeroStationLegacyRowSkip =
+        run.status === 'partial' &&
+        !run.carriedForward &&
+        !hasQueryFailureOutcome &&
+        candCount === 0 &&
+        (baseCount === null || baseCount === 0);
       if (
         run.carriedForward ||
         run.status === 'auth_denied' ||
         run.status === 'fallback' ||
-        run.status === 'partial'
+        (run.status === 'partial' && !isZeroStationLegacyRowSkip)
       ) {
         degradedVendors.push({
           vendor,
           status: run.status,
           carriedForward: Boolean(run.carriedForward),
           sourceGeneratedAt: run.sourceGeneratedAt ?? null,
-          diagnostics: Array.isArray(run.diagnostics) ? run.diagnostics : [],
+          diagnostics,
         });
       }
     }

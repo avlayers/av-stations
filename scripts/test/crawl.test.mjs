@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { createProviderFetch, memoryCache, synopticProvider } from '@stations/providers';
+import { createProviderFetch, memoryCache, openWindMapProvider, synopticProvider } from '@stations/providers';
 import {
   RUN_STATE_FILE,
   crawlCatalogue,
@@ -444,4 +444,46 @@ test('production stratified verification replaces the 40-row cliff and protects 
   assert.equal(synResult.totalStations, 1);
   assert.equal(seenVerifyUrls.length, 1);
   assert.ok(seenVerifyUrls[0].includes('token=crawl-only-token'));
+});
+
+test('non-fatal per-entry parse skips in openwindmap keep status ok and do not mark failedVendors', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'stations-owm-skip-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const result = await crawlCatalogue({
+    output: join(directory, 'public'),
+    cache: join(directory, 'private'),
+    providers: { openwindmap: openWindMapProvider },
+    vendors: ['openwindmap'],
+    regions: ['US'],
+    launches: [],
+    seeds: [],
+    verify: false,
+    environment: {
+      now: () => new Date('2026-10-26T12:00:00Z'),
+      cache: memoryCache(),
+      logger: () => {},
+      fetch: createProviderFetch({
+        minIntervalMs: 0,
+        baseDelayMs: 0,
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 998,
+                  meta: { name: 'Bad speed entry' },
+                  location: { latitude: 47.5, longitude: -122.0, success: true },
+                  measurements: { date: '2026-10-26T11:55:00Z', wind_speed_avg: 10000 },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+      }),
+    },
+    log: () => {},
+  });
+  assert.equal(result.vendorRuns.openwindmap.status, 'ok');
+  assert.ok(result.vendorRuns.openwindmap.diagnostics.some(d => d.kind === 'entry_skip'));
+  assert.equal(readdirSync(join(directory, 'private')).includes(RUN_STATE_FILE), false);
 });

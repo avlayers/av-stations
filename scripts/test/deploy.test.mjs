@@ -198,7 +198,11 @@ test('publication gates block single-region US state-group loss, low launchesInd
       country,
       region,
       launchContext: launchPrefix
-        ? { slug: `${launchPrefix}-${idx}`, name: `Launch ${idx}`, distanceKm: 4.2 }
+        ? {
+            nearestLaunchSlug: `${launchPrefix}-${idx}`,
+            nearestLaunchName: `Launch ${idx}`,
+            distanceKm: 4.2,
+          }
         : undefined,
     }));
 
@@ -263,6 +267,27 @@ test('publication gates block single-region US state-group loss, low launchesInd
   });
   assert.equal(lowLaunches.ok, false);
   assert.ok(lowLaunches.failures.some(msg => msg.includes('launchesIndexed is 0, below required floor 1200')));
+});
+
+test('publication gates pass cleanly on the committed catalogue with non-zero 10 km launch coverage and degraded=false', () => {
+  const stationsDoc = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '../../data/catalogue/stations.json'), 'utf8'),
+  );
+  const manifestDoc = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '../../data/catalogue/manifest.json'), 'utf8'),
+  );
+  const report = evaluatePublicationGates({
+    candidate: stationsDoc,
+    baseline: stationsDoc,
+    manifest: manifestDoc,
+    minLaunchesIndexed: DEFAULT_MIN_LAUNCHES_INDEXED,
+  });
+  assert.equal(report.ok, true, `unexpected failures: ${report.failures.join(' | ')}`);
+  assert.equal(report.degraded, false, `unexpected degraded vendors: ${JSON.stringify(report.degradedVendors)}`);
+  assert.ok(
+    report.metrics.candidateLaunchesCovered10Km > 500,
+    `expected >500 launches covered within 10 km, got ${report.metrics.candidateLaunchesCovered10Km}`,
+  );
 });
 
 test('catalogue.yml enables --carry-forward on scheduled runs and never overwrites last-good checkpoints on failure', () => {

@@ -198,6 +198,9 @@ function sanitizeDiagnostic(event) {
   };
   const detail = event?.detail;
   if (detail && typeof detail === 'object') {
+    if (detail.kind === 'entry_skip') {
+      entry.kind = 'entry_skip';
+    }
     if (typeof detail.outcome === 'string' && ALLOWED_DIAGNOSTIC_OUTCOMES.has(detail.outcome)) {
       entry.outcome = detail.outcome;
     }
@@ -557,7 +560,9 @@ export async function crawlCatalogue(options = {}) {
       const parsed = discovered.map(parseCatalogueStation);
       const hasInvalidRows = parsed.some(station => station === null);
       const hasAuthDenied = diagnostics.some(entry => entry.outcome === 'auth_denied');
-      const hasErrorDiagnostics = diagnostics.some(entry => entry.outcome !== 'empty_valid');
+      const hasErrorDiagnostics = diagnostics.some(
+        entry => entry.kind !== 'entry_skip' && entry.outcome !== 'empty_valid',
+      );
       if (hasAuthDenied) {
         status = 'auth_denied';
       } else if (status !== 'fallback' && (hasInvalidRows || hasErrorDiagnostics)) {
