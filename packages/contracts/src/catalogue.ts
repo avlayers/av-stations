@@ -546,11 +546,7 @@ function mergeAlternateSources(
   for (const source of primary.alternateSources ?? []) add(source);
 
   if (byUid.size === 0) return undefined;
-  return [...byUid.values()].sort(
-    (a, b) =>
-      alternateSourcePriority(b) - alternateSourcePriority(a) ||
-      compareAscii(a.uid, b.uid),
-  );
+  return [...byUid.values()].sort(compareAlternateStationSources);
 }
 
 function mergeTwoStations(
@@ -660,6 +656,14 @@ function alternateSourcePriority(
     return VENDOR_PRIORITY.synoptic - 1;
   }
   return VENDOR_PRIORITY[source.vendor];
+}
+
+/** Deterministic failover ordering for alternate sources: highest direct-vendor priority first, then ASCII UID. */
+export function compareAlternateStationSources(
+  a: Pick<AlternateStationSource, 'uid' | 'vendor' | 'nativeId'>,
+  b: Pick<AlternateStationSource, 'uid' | 'vendor' | 'nativeId'>,
+): number {
+  return alternateSourcePriority(b) - alternateSourcePriority(a) || compareAscii(a.uid, b.uid);
 }
 
 function stationPriority(station: CatalogueStation): number {

@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import {
   CATALOGUE_SCHEMA_VERSION,
+  compareAlternateStationSources,
   mergeCatalogueStations,
   parseStationCatalogueJson,
   parseStationUid,
@@ -219,7 +220,7 @@ export function loadExplorerCatalogue(options = {}) {
       });
     }
     if (byUid.size === 0) return undefined;
-    return [...byUid.values()].sort((a, b) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+    return [...byUid.values()].sort(compareAlternateStationSources);
   };
   const baseStations = publicDoc?.stations ?? INITIAL_SEED_STATIONS;
   const hydrated = publicDoc

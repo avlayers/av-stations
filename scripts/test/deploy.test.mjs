@@ -754,7 +754,14 @@ test('loadExplorerCatalogue hydrates alternateSources from checkpoints, skips mo
         uid: 'raws:500742',
         vendor: 'raws',
         nativeId: '500742',
-        aliases: ['iem:AK_DCP:AGLA2', 'synoptic:MOVED1'],
+        aliases: [
+          'avalanche:mesowest-AGLA2',
+          'cwop:AGLA2',
+          'iem:AK_DCP:AGLA2',
+          'ndbc:AGLA2',
+          'synoptic:AGLA2',
+          'synoptic:MOVED1',
+        ],
         locator: {},
       }],
     };
@@ -784,19 +791,67 @@ test('loadExplorerCatalogue hydrates alternateSources from checkpoints, skips mo
         locator: { network: 'AK_DCP', stationId: 'AGLA2' },
       }],
     };
-    const movedSynopticCheckpoint = {
+    const ndbcCheckpoint = {
       scope: { regions: ['US'], remote: true },
-      vendor: 'synoptic',
+      vendor: 'ndbc',
       status: 'ok',
       generatedAt: '2026-10-27T08:00:00.000Z',
       stations: [{
         ...base,
-        uid: 'synoptic:MOVED1',
-        vendor: 'synoptic',
-        nativeId: 'MOVED1',
-        latitude: 66.0, // >100 km away
-        locator: { stid: 'MOVED1' },
+        uid: 'ndbc:AGLA2',
+        vendor: 'ndbc',
+        nativeId: 'AGLA2',
+        locator: { stationId: 'AGLA2' },
       }],
+    };
+    const cwopCheckpoint = {
+      scope: { regions: ['US'], remote: true },
+      vendor: 'cwop',
+      status: 'ok',
+      generatedAt: '2026-10-27T08:00:00.000Z',
+      stations: [{
+        ...base,
+        uid: 'cwop:AGLA2',
+        vendor: 'cwop',
+        nativeId: 'AGLA2',
+        locator: { callsign: 'AGLA2' },
+      }],
+    };
+    const avalancheCheckpoint = {
+      scope: { regions: ['US'], remote: true },
+      vendor: 'avalanche',
+      status: 'ok',
+      generatedAt: '2026-10-27T08:00:00.000Z',
+      stations: [{
+        ...base,
+        uid: 'avalanche:mesowest-AGLA2',
+        vendor: 'avalanche',
+        nativeId: 'mesowest-AGLA2',
+        locator: { stid: 'AGLA2' },
+      }],
+    };
+    const synopticCheckpoint = {
+      scope: { regions: ['US'], remote: true },
+      vendor: 'synoptic',
+      status: 'ok',
+      generatedAt: '2026-10-27T08:00:00.000Z',
+      stations: [
+        {
+          ...base,
+          uid: 'synoptic:AGLA2',
+          vendor: 'synoptic',
+          nativeId: 'AGLA2',
+          locator: { stid: 'AGLA2' },
+        },
+        {
+          ...base,
+          uid: 'synoptic:MOVED1',
+          vendor: 'synoptic',
+          nativeId: 'MOVED1',
+          latitude: 66.0, // >100 km away
+          locator: { stid: 'MOVED1' },
+        },
+      ],
     };
 
     mkdirSync(catalogueDir, { recursive: true });
@@ -804,21 +859,28 @@ test('loadExplorerCatalogue hydrates alternateSources from checkpoints, skips mo
     writeFileSync(join(catalogueDir, 'stations.json'), JSON.stringify(publicDoc));
     writeFileSync(join(cacheDir, 'raws.json'), JSON.stringify(rawsCheckpoint));
     writeFileSync(join(cacheDir, 'iem.json'), JSON.stringify(iemCheckpoint));
-    writeFileSync(join(cacheDir, 'synoptic.json'), JSON.stringify(movedSynopticCheckpoint));
+    writeFileSync(join(cacheDir, 'ndbc.json'), JSON.stringify(ndbcCheckpoint));
+    writeFileSync(join(cacheDir, 'cwop.json'), JSON.stringify(cwopCheckpoint));
+    writeFileSync(join(cacheDir, 'avalanche.json'), JSON.stringify(avalancheCheckpoint));
+    writeFileSync(join(cacheDir, 'synoptic.json'), JSON.stringify(synopticCheckpoint));
 
     const hydrated = loadExplorerCatalogue({ catalogueDir, cacheDir, full: true, strictCheckpoints: true });
     assert.equal(hydrated.stations.length, 1);
     assert.deepEqual(hydrated.stations[0].locator, { wrccId: 'aang', nwsId: 'AGLA2' });
+    // Ordered by direct-vendor priority (ndbc 78 > iem 68 > cwop 64 > synoptic 58 > avalanche:mesowest 57), not ASCII.
     assert.deepEqual(
       hydrated.stations[0].alternateSources?.map(s => s.uid),
-      ['iem:AK_DCP:AGLA2'],
+      ['ndbc:AGLA2', 'iem:AK_DCP:AGLA2', 'cwop:AGLA2', 'synoptic:AGLA2', 'avalanche:mesowest-AGLA2'],
     );
 
     const built = buildDeployArtifacts(hydrated);
     const hydratedOut = JSON.parse(built.artifacts.find(a => a.kind === 'hydrated').text);
     const publicOut = JSON.parse(built.artifacts.find(a => a.kind === 'json').text);
     const liveOut = JSON.parse(gunzipSync(built.artifacts.find(a => a.kind === 'live').bytes).toString('utf8'));
-    assert.equal(hydratedOut.stations[0].alternateSources.length, 1);
+    assert.deepEqual(
+      hydratedOut.stations[0].alternateSources.map(s => s.uid),
+      ['ndbc:AGLA2', 'iem:AK_DCP:AGLA2', 'cwop:AGLA2', 'synoptic:AGLA2', 'avalanche:mesowest-AGLA2'],
+    );
     assert.equal(publicOut.stations[0].alternateSources, undefined);
     assert.deepEqual(publicOut.stations[0].locator, {});
     assert.equal(liveOut.stations[0].alternateSources, undefined);
@@ -879,12 +941,25 @@ test('deduplicateCatalogueStations reduces co-located (<=11 m) duplicate cluster
     return clusters;
   };
 
+  // Pre-#33 baseline in data/catalogue/stations.json had 2,473 <=11 m clusters;
+  // >75% reduction requires <=618 clusters. Checking an absolute upper bound keeps
+  // this test valid even after future crawls regenerate stations.json cleanly.
+  const PRE_ISSUE_33_CLUSTER_BASELINE = 2_473;
+  const MAX_AFTER_CLUSTERS = Math.floor(PRE_ISSUE_33_CLUSTER_BASELINE * 0.25);
+
   const beforeClusters = countCloseClusters(doc.stations);
   const deduped = deduplicateCatalogueStations(doc.stations);
   const afterClusters = countCloseClusters(deduped);
-  const dropRatio = 1 - afterClusters / beforeClusters;
   assert.ok(
-    dropRatio > 0.75,
-    `Expected >75% drop in <=11 m clusters, got ${(dropRatio * 100).toFixed(1)}% (${beforeClusters} -> ${afterClusters})`,
+    afterClusters <= MAX_AFTER_CLUSTERS,
+    `Expected <=${MAX_AFTER_CLUSTERS} <=11 m clusters (>75% drop from ${PRE_ISSUE_33_CLUSTER_BASELINE}), got ${afterClusters}`,
   );
+  if (beforeClusters > MAX_AFTER_CLUSTERS) {
+    const dropRatio = 1 - afterClusters / beforeClusters;
+    assert.ok(
+      dropRatio > 0.75,
+      `Expected >75% drop in <=11 m clusters, got ${(dropRatio * 100).toFixed(1)}% (${beforeClusters} -> ${afterClusters})`,
+    );
+  }
+  assert.equal(countCloseClusters(deduplicateCatalogueStations(deduped)), afterClusters);
 });

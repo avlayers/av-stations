@@ -76,6 +76,7 @@ export {
   alternateStationSourceSchema,
   applyStationOverrides,
   catalogueStationSchema,
+  compareAlternateStationSources,
   deduplicateCatalogueStations,
   defaultCategoryForVendor,
   defaultPlaceForStation,
