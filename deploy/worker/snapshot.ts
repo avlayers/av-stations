@@ -47,6 +47,7 @@ export interface PublishedScopeArtifact {
 export interface PublishedScheduledSnapshots {
   readonly generatedAt: string;
   readonly published: readonly PublishedScopeArtifact[];
+  readonly skippedScopes: readonly MapSnapshotScope[];
   readonly stats: AssembledMapSnapshot['stats'];
 }
 
@@ -54,6 +55,10 @@ export interface PublishedScheduledSnapshots {
  * Scheduled Worker entrypoint (`triggers.crons`): assembles bulk observation
  * snapshots for the active hydrated catalogue and writes pre-gzipped binary
  * objects to R2 with `catalogueRevision` metadata.
+ *
+ * If all upstream fetches fail for a non-empty directory (`reportingCount === 0`
+ * with `failedVendors.length > 0`), the R2 write is skipped so the last-good
+ * snapshot remains available instead of blanking the map globally.
  */
 export async function publishScheduledMapSnapshots(
   options: PublishScheduledMapSnapshotsOptions,
@@ -70,8 +75,27 @@ export async function publishScheduledMapSnapshots(
   });
 
   const published: PublishedScopeArtifact[] = [];
+  const skippedScopes: MapSnapshotScope[] = [];
   for (const scopeSnapshot of Object.values(assembled.scopes)) {
     if (!scopeSnapshot) continue;
+    if (
+      scopeSnapshot.stationCount > 0 &&
+      scopeSnapshot.reportingCount === 0 &&
+      assembled.stats.failedVendors.length > 0
+    ) {
+      skippedScopes.push(scopeSnapshot.scope);
+      options.environment?.logger?.({
+        level: 'warn',
+        code: 'upstream_failure',
+        message: `Skipping R2 map-snapshot overwrite for scope "${scopeSnapshot.scope}" (0/${scopeSnapshot.stationCount} reporting after vendor failures); preserving last-good snapshot`,
+        detail: {
+          scope: scopeSnapshot.scope,
+          stationCount: scopeSnapshot.stationCount,
+          failedVendors: assembled.stats.failedVendors,
+        },
+      });
+      continue;
+    }
     const compressed = await gzipBytes(scopeSnapshot.bytes);
     const key = mapSnapshotKey(options.prefix, scopeSnapshot.scope);
     await options.store.put(key, compressed, {
@@ -100,6 +124,7 @@ export async function publishScheduledMapSnapshots(
   return {
     generatedAt: assembled.generatedAt,
     published,
+    skippedScopes,
     stats: assembled.stats,
   };
 }

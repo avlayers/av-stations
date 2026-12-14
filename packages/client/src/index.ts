@@ -271,6 +271,8 @@ export interface SpatialQueryParams {
   readonly profile?: string;
   /** Map directory/snapshot scope (`default` or `all`). */
   readonly scope?: MapSnapshotScope;
+  /** Optional 64-hex catalogueRevision digest for cache-busted `/map-directory.bin` refresh. */
+  readonly rev?: string;
 }
 
 export interface StationsRequestOptions {
@@ -376,6 +378,7 @@ function buildQueryString(query?: SpatialQueryParams): string {
   if (query.history === false) params.set('history', '0');
   if (query.profile) params.set('profile', query.profile);
   if (query.scope && query.scope !== 'default') params.set('scope', query.scope);
+  if (query.rev) params.set('rev', query.rev);
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -437,8 +440,12 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
 
     const performRequest = async (): Promise<StationsClientResult<T>> => {
       if (controller.signal.aborted) throw new Error('Station request cancelled');
+      const headers: Record<string, string> = { Accept: 'application/octet-stream' };
+      if (cacheMode === 'reload') {
+        headers['Cache-Control'] = 'no-cache';
+      }
       const response = await fetchImpl(url, {
-        headers: { Accept: 'application/octet-stream' },
+        headers,
         signal: controller.signal,
         ...(cacheMode ? { cache: cacheMode } : {}),
       });
@@ -567,13 +574,22 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
     scope: MapSnapshotScope = 'default',
     request?: StationsRequestOptions,
     cacheMode?: RequestCache,
-  ): Promise<StationsClientResult<MapDirectory>> =>
-    requestBinary(
-      endpointUrl('map-directory.bin', scope === 'default' ? undefined : { scope }),
+    rev?: string,
+  ): Promise<StationsClientResult<MapDirectory>> => {
+    const query: SpatialQueryParams | undefined =
+      scope === 'default' && !rev
+        ? undefined
+        : {
+            ...(scope !== 'default' ? { scope } : {}),
+            ...(rev ? { rev } : {}),
+          };
+    return requestBinary(
+      endpointUrl('map-directory.bin', query),
       decodeMapDirectory,
       request,
       cacheMode,
     );
+  };
   const loadMapSnapshotResult = (
     scope: MapSnapshotScope = 'default',
     request?: StationsRequestOptions,
@@ -603,8 +619,14 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
       return { data: { directory, snapshot: snapResult.data, directoryRefreshed }, error: null };
     }
     // Snapshot revision differs from cached directory: refresh map-directory.bin
-    // before rendering so positional dirIndex rows never plot onto the wrong station.
-    const refreshedDirResult = await loadMapDirectoryResult(scope, request, 'reload');
+    // with the target revision + Cache-Control: no-cache / reload so stale edge
+    // caches never pin the client to an older directory.
+    const refreshedDirResult = await loadMapDirectoryResult(
+      scope,
+      request,
+      'reload',
+      snapResult.data.catalogueRevisionHex,
+    );
     if (refreshedDirResult.error) return refreshedDirResult;
     if (!mapSnapshotMatchesDirectory(refreshedDirResult.data, snapResult.data)) {
       return {

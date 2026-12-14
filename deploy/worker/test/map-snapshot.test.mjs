@@ -249,3 +249,137 @@ test('map-snapshot.bin returns 503 with Retry-After when no snapshot has been pu
   assert.equal(res.headers.get('Retry-After'), '30');
   assert.equal(res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
 });
+
+test('publishScheduledMapSnapshots preserves last-good R2 snapshot when all upstreams fail with 0 reporting stations', async () => {
+  const store = fakeR2Store();
+  const prefix = 'catalogue/stations';
+  const goodFetch = async input => {
+    if (String(input).includes('aviationweather.gov')) {
+      return new Response(
+        JSON.stringify([{
+          icaoId: 'KSEA',
+          name: 'Seattle-Tacoma',
+          lat: 47.449,
+          lon: -122.309,
+          elev: 132,
+          obsTime: Math.floor(Date.parse('2026-10-27T12:00:00Z') / 1000),
+          wdir: 210,
+          wspd: 12,
+          wgst: 18,
+          temp: 14.5,
+          dewp: 8.0,
+          slp: 1016.2,
+        }]),
+        { status: 200 },
+      );
+    }
+    return new Response('', { status: 200 });
+  };
+
+  const first = await publishScheduledMapSnapshots({
+    loadHydrated: async () => hydratedDocument(),
+    store,
+    prefix,
+    credentials: {},
+    environment: {
+      fetch: goodFetch,
+      cache: memoryCache(),
+      now: () => new Date('2026-10-27T12:04:00Z'),
+      logger: () => {},
+    },
+  });
+  assert.equal(first.published.length, 2);
+  assert.equal(first.skippedScopes.length, 0);
+  const previousDefault = store.objects.get(mapSnapshotKey(prefix, 'default'));
+  assert.ok(previousDefault);
+
+  // Next cron tick suffers a total upstream outage (502 everywhere -> 0 reporting stations)
+  const warnings = [];
+  const outage = await publishScheduledMapSnapshots({
+    loadHydrated: async () => hydratedDocument(),
+    store,
+    prefix,
+    credentials: {},
+    environment: {
+      fetch: async () => new Response('upstream down', { status: 502 }),
+      cache: memoryCache(),
+      now: () => new Date('2026-10-27T12:06:00Z'),
+      logger: entry => warnings.push(entry),
+    },
+  });
+
+  assert.equal(outage.published.length, 0);
+  assert.deepEqual(outage.skippedScopes, ['default', 'all']);
+  assert.ok(outage.stats.failedVendors.length > 0);
+  assert.equal(
+    store.objects.get(mapSnapshotKey(prefix, 'default')).etag,
+    previousDefault.etag,
+    'last-good R2 snapshot must remain intact during an upstream outage',
+  );
+  assert.ok(warnings.some(w => w.message.includes('Skipping R2 map-snapshot overwrite')));
+});
+
+test('map-directory.bin honors Cache-Control: no-cache and ?rev=<hex> to bypass stale edge cache on catalogue rollover', async () => {
+  const cache = responseCache();
+  let doc = hydratedDocument();
+  const router = createWorkerRouter({
+    loadHydrated: async () => doc,
+    getPublicObject: async () => null,
+    assetsFetch: async () => new Response('asset'),
+    credentials: {},
+    corsOrigin: ORIGIN,
+    responseCache: cache,
+    catalogueCacheSeconds: 300,
+    environment: {
+      fetch: async () => new Response('', { status: 200 }),
+      cache: memoryCache(),
+      now: () => new Date('2026-10-27T12:00:00Z'),
+      logger: () => {},
+    },
+  });
+
+  // Prime edge cache with v1 directory
+  const v1Res = await router(
+    new Request('https://stations.windmark.app/api/stations/map-directory.bin', {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(v1Res.status, 200);
+  const v1Dir = decodeMapDirectory(new Uint8Array(await v1Res.arrayBuffer()));
+
+  // Weekly catalogue refresh switches active revision to v2
+  doc = { ...doc, generatedAt: '2026-11-03T00:00:00.000Z' };
+
+  // 1. Client mismatch recovery with Cache-Control: no-cache bypasses stale v1 cache and refreshes it
+  const reloadedRes = await router(
+    new Request('https://stations.windmark.app/api/stations/map-directory.bin', {
+      headers: {
+        Origin: ORIGIN,
+        'Accept-Encoding': 'identity',
+        'Cache-Control': 'no-cache',
+      },
+    }),
+  );
+  assert.equal(reloadedRes.status, 200);
+  const v2Dir = decodeMapDirectory(new Uint8Array(await reloadedRes.arrayBuffer()));
+  assert.notEqual(v2Dir.catalogueRevisionHex, v1Dir.catalogueRevisionHex);
+  assert.equal(v2Dir.generatedAt, '2026-11-03T00:00:00.000Z');
+
+  // 2. Subsequent ?rev=<v2Rev> request is keyed separately and returns v2
+  const pinnedRes = await router(
+    new Request(`https://stations.windmark.app/api/stations/map-directory.bin?rev=${v2Dir.catalogueRevisionHex}`, {
+      headers: { Origin: ORIGIN, 'Accept-Encoding': 'identity' },
+    }),
+  );
+  assert.equal(pinnedRes.status, 200);
+  const pinnedDir = decodeMapDirectory(new Uint8Array(await pinnedRes.arrayBuffer()));
+  assert.equal(pinnedDir.catalogueRevisionHex, v2Dir.catalogueRevisionHex);
+
+  // 3. Invalid ?rev fails closed with 400
+  const badRev = await router(
+    new Request('https://stations.windmark.app/api/stations/map-directory.bin?rev=not-a-hex-digest', {
+      headers: { Origin: ORIGIN },
+    }),
+  );
+  assert.equal(badRev.status, 400);
+});

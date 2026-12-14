@@ -75,7 +75,7 @@ const ROUTE_QUERY_PARAMS: Readonly<Record<string, ReadonlySet<string>>> = {
   [`${API_BASE_PATH}/history`]: new Set(['station', 'from', 'to', 'period']),
   [`${API_BASE_PATH}/live`]: new Set(['station']),
   [`${API_BASE_PATH}/climatology`]: new Set(['station']),
-  [`${API_BASE_PATH}/map-directory.bin`]: new Set(['scope']),
+  [`${API_BASE_PATH}/map-directory.bin`]: new Set(['scope', 'rev']),
   [`${API_BASE_PATH}/map-snapshot.bin`]: new Set(['scope']),
 };
 
@@ -189,20 +189,30 @@ export function createWorkerRouter(deps: WorkerRouterDeps): (request: Request, c
         return jsonErrorResponse(400, 'invalid scope parameter (expected default or all)', corsPolicy, requestOrigin, isHead);
       }
       if (pathname === `${API_BASE_PATH}/map-directory.bin`) {
+        const revParam = parseMapRevisionParam(sanitizedUrl);
+        if (revParam === 'invalid') {
+          return jsonErrorResponse(400, 'invalid rev parameter (expected 64 lowercase hex characters)', corsPolicy, requestOrigin, isHead);
+        }
+        const reloadRequested = isCacheReloadRequest(request);
+        const cacheSuffix = revParam ? `${mapScope}/${revParam}` : mapScope;
         const key = new Request(
-          new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/map-directory/${mapScope}`, sanitizedUrl),
+          new URL(`/__stations-cache/${RESPONSE_CACHE_VERSION}/${await scope}/map-directory/${cacheSuffix}`, sanitizedUrl),
         );
-        const hit = catalogueSeconds > 0 ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs) : null;
-        if (hit) {
+        const hit =
+          catalogueSeconds > 0 && !reloadRequested
+            ? await cachedResponse(deps.responseCache, key, now(), cacheTimeoutMs)
+            : null;
+        if (hit && (!revParam || hit.headers.get('X-Station-Catalogue-Revision') === revParam)) {
           return withCors(negotiateEncoding(conditionalResponse(hit, request), request), corsPolicy, requestOrigin);
         }
+        if (hit) void hit.body?.cancel();
         const response = await mapDirectoryResponse(
           deps,
           loadHydrated,
           corsPolicy,
           requestOrigin,
           mapScope,
-          request.headers.get('If-None-Match'),
+          reloadRequested ? null : request.headers.get('If-None-Match'),
           isHead,
           context,
         );
@@ -472,6 +482,22 @@ function parseMapScopeParam(url: URL): MapSnapshotScope | 'invalid' {
   if (raw === null || raw === 'default') return 'default';
   if (raw === 'all') return 'all';
   return 'invalid';
+}
+
+function parseMapRevisionParam(url: URL): string | null | 'invalid' {
+  const raw = url.searchParams.get('rev');
+  if (raw === null) return null;
+  const trimmed = raw.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(trimmed) ? trimmed : 'invalid';
+}
+
+function isCacheReloadRequest(request: Request): boolean {
+  const cc = request.headers.get('Cache-Control')?.toLowerCase() ?? '';
+  if (cc.includes('no-cache') || cc.includes('no-store') || /(?:^|[,\s])max-age=0(?:\s*,|\s*$)/.test(cc)) {
+    return true;
+  }
+  const pragma = request.headers.get('Pragma')?.toLowerCase() ?? '';
+  return pragma.includes('no-cache');
 }
 
 function corsPreflightResponse(corsPolicy: CorsPolicy, requestOrigin: string | null): Response {

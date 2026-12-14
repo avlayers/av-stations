@@ -258,3 +258,32 @@ test('assembleMapSnapshot isolates Synoptic auth_denied to 1 call without breaki
   assert.ok(assembled.stats.failedVendors.includes('synoptic'));
   assert.equal(assembled.scopes.all.reportingCount, 1, 'NDBC still succeeded despite Synoptic auth failure');
 });
+
+test('assembleMapSnapshot records Holfuy HTTP 200 error envelope as a failed vendor with warning log', async () => {
+  const catalogue = makeCatalogue();
+  const logs = [];
+
+  const assembled = await assembleMapSnapshot({
+    catalogue,
+    credentials: { holfuyApiKey: 'bad-password' },
+    environment: {
+      fetch: async input => {
+        const url = String(input);
+        if (url.includes('api.holfuy.com/live/')) {
+          return new Response(JSON.stringify({ error: 'wrong password' }), { status: 200 });
+        }
+        return new Response('[]', { status: 200 });
+      },
+      cache: memoryCache(),
+      now: () => new Date('2026-10-27T12:10:00.000Z'),
+      logger: entry => logs.push(entry),
+    },
+    scopes: ['default'],
+  });
+
+  assert.ok(assembled.stats.failedVendors.includes('holfuy'));
+  assert.ok(
+    logs.some(entry => entry.level === 'warn' && entry.detail?.vendor === 'holfuy'),
+    'Holfuy HTTP 200 error envelope must emit a warning log',
+  );
+});

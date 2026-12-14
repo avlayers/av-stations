@@ -68,14 +68,18 @@ test('createStationsClient loads binary map-directory and map-snapshot and refre
     baseUrl: 'https://stations.example/api/stations',
     fetch: async (input, init) => {
       const url = String(input);
-      calls.push({ url, cache: init?.cache ?? null });
-      if (url.endsWith('/map-directory.bin')) {
+      calls.push({
+        url,
+        cache: init?.cache ?? null,
+        cacheControl: init?.headers?.['Cache-Control'] ?? null,
+      });
+      if (url.includes('/map-directory.bin')) {
         return new Response(dirV2Bytes, {
           status: 200,
           headers: { 'Content-Type': 'application/octet-stream' },
         });
       }
-      if (url.endsWith('/map-snapshot.bin')) {
+      if (url.includes('/map-snapshot.bin')) {
         return new Response(snapV2Bytes, {
           status: 200,
           headers: { 'Content-Type': 'application/octet-stream' },
@@ -86,7 +90,7 @@ test('createStationsClient loads binary map-directory and map-snapshot and refre
   });
 
   // Pass stale v1 directory: client must detect mismatch against v2 snapshot,
-  // refresh map-directory.bin with cache: 'reload', and return synced v2 state.
+  // refresh map-directory.bin with ?rev=<v2>, cache: 'reload', and Cache-Control: no-cache.
   const synced = await client.loadSyncedMapSnapshot(dirV1, 'default');
   assert.equal(synced.error, null);
   assert.equal(synced.data.directoryRefreshed, true);
@@ -94,8 +98,12 @@ test('createStationsClient loads binary map-directory and map-snapshot and refre
   assert.equal(synced.data.snapshot.catalogueRevisionHex, dirV2.catalogueRevisionHex);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'https://stations.example/api/stations/map-snapshot.bin');
-  assert.equal(calls[1].url, 'https://stations.example/api/stations/map-directory.bin');
+  assert.equal(
+    calls[1].url,
+    `https://stations.example/api/stations/map-directory.bin?rev=${dirV2.catalogueRevisionHex}`,
+  );
   assert.equal(calls[1].cache, 'reload');
+  assert.equal(calls[1].cacheControl, 'no-cache');
 
   // Subsequent poll with matching v2 directory does NOT re-fetch directory.
   const steady = await client.loadSyncedMapSnapshot(synced.data.directory, 'default');

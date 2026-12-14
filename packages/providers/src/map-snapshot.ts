@@ -140,6 +140,9 @@ function formatOgimetTimestamp(date: Date): string {
 
 function parseHolfuyBulkEntries(text: string): Array<{ stationId: string; reading: Reading }> {
   const parsed: unknown = JSON.parse(text);
+  if (isRecord(parsed) && typeof parsed.error === 'string') {
+    throw new Error(`Holfuy bulk error: ${parsed.error}`);
+  }
   const rows: unknown[] = Array.isArray(parsed)
     ? parsed
     : isRecord(parsed) && Array.isArray(parsed.measurements)
