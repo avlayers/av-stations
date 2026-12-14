@@ -232,6 +232,7 @@ export {
 
 export {
   AMBIENT_DEVICES_URL,
+  DEFAULT_SYNOPTIC_WITHIN_MINUTES,
   FINDU_NEAR_WX_URL,
   FINDU_RAW_WX_URL,
   SYNOPTIC_AUTH_URL,
@@ -346,6 +347,13 @@ export {
   type StationCachePolicy,
   type StationRequestContext,
 } from './handler.ts';
+
+export {
+  prewarmBatchFeedCache,
+  type BatchPreloadOptions,
+  type BatchPreloadResult,
+  type BatchSharedFailure,
+} from './batch.ts';
 
 export {
   liveCatalogueVendors,
