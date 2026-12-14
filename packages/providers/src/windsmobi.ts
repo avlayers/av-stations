@@ -49,6 +49,8 @@ import {
 
 export const WINDSMOBI_STATIONS_URL = 'https://winds.mobi/api/2.3/stations/';
 const CACHE_TTL_SECONDS = 60;
+/** Highest commercial aerodrome on Earth is ~4,411 m; higher METAR values are feet-as-meters corruption. */
+const MAX_AIRPORT_ELEVATION_M = 4500;
 
 export type WindsMobiStationConfig = {
   readonly station: CatalogueStation;
@@ -144,13 +146,20 @@ export function parseWindsMobiEntry(raw: unknown): WindsMobiParsedEntry | null {
     (typeof raw.name === 'string' && raw.name.trim()) ||
     (typeof raw.short === 'string' && raw.short.trim()) ||
     nativeId;
-  const elevationM = plausibleElevationM(finiteNumber(raw.alt));
   const pvCode = typeof raw['pv-code'] === 'string' ? raw['pv-code'] : null;
   const pvId =
     typeof raw['pv-id'] === 'string' || typeof raw['pv-id'] === 'number'
       ? String(raw['pv-id'])
       : null;
   const pvName = typeof raw['pv-name'] === 'string' ? raw['pv-name'] : 'winds.mobi';
+  const nativeAlias = nativeAliasForWindsMobi(pvCode, pvId);
+  const isMetarAirport =
+    pvCode?.trim().toLowerCase() === 'metar' || Boolean(nativeAlias?.startsWith('awc:'));
+  const altRaw = finiteNumber(raw.alt);
+  const elevationM =
+    altRaw !== null && (!isMetarAirport || altRaw <= MAX_AIRPORT_ELEVATION_M)
+      ? plausibleElevationM(altRaw)
+      : null;
 
   const urlObj = isRecord(raw.url) ? raw.url : null;
   const pageUrl =
@@ -162,7 +171,6 @@ export function parseWindsMobiEntry(raw: unknown): WindsMobiParsedEntry | null {
           : null)) ??
     `https://winds.mobi/stations/view/${encodeURIComponent(nativeId)}`;
 
-  const nativeAlias = nativeAliasForWindsMobi(pvCode, pvId);
   const reading = isRecord(raw.last) ? parseWindsMobiMeasure(raw.last) : null;
 
   const station: CatalogueStation = {

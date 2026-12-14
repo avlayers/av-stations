@@ -11,10 +11,12 @@ import {
   memoryCache,
   parseAwcMetarEntry,
   parseAwcMetarList,
+  parseEcccSwobStations,
   parseIemNetworkGeoJson,
   parseOpenWindMapArchive,
   parseSynopticStationEntry,
   parseWindsMobiEntry,
+  parseZephyrStations,
   toStationConfig,
 } from '../dist/index.js';
 
@@ -364,7 +366,7 @@ test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elev
     assert.equal(parsed.station.elevationM, expected, `AWC ${icaoId}`);
   }
 
-  // Winds.mobi out-of-range altitude -> null
+  // Winds.mobi out-of-range altitude and METAR feet-as-meters airport elevation -> null
   const wmBad = parseWindsMobiEntry({
     _id: 'wm-bad-alt',
     loc: { coordinates: [-106.93, 37.82] },
@@ -372,6 +374,72 @@ test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elev
   });
   assert.ok(wmBad);
   assert.equal(wmBad.station.elevationM, null);
+
+  const wmMetarKxni = parseWindsMobiEntry({
+    _id: 'metar-KXNI',
+    name: 'Zuni Reserv Arpt',
+    'pv-code': 'metar',
+    'pv-id': 'KXNI',
+    loc: { coordinates: [-108.9413, 35.058] },
+    alt: 6370,
+  });
+  assert.ok(wmMetarKxni);
+  assert.equal(wmMetarKxni.station.elevationM, null, 'Winds.mobi METAR >4500 m feet-as-meters must be nulled');
+
+  const wmHighMountain = parseWindsMobiEntry({
+    _id: 'holfuy-9999',
+    name: 'High Peak',
+    'pv-code': 'holfuy',
+    'pv-id': '9999',
+    loc: { coordinates: [-106.93, 37.82] },
+    alt: 5000,
+  });
+  assert.ok(wmHighMountain);
+  assert.equal(wmHighMountain.station.elevationM, 5000, 'Non-METAR high mountain station <= 6500 m preserved');
+
+  // ECCC and Zephyr bound out-of-range elevations to null instead of failing schema validation
+  const ecccStations = parseEcccSwobStations(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          id: 'ECCC1',
+          geometry: { type: 'Point', coordinates: [-123.1, 49.2, 99999] },
+          properties: { iata_id: 'YVR', name: 'Vancouver Bad Elev', elevation: 99999 },
+        },
+        {
+          id: 'ECCC2',
+          geometry: { type: 'Point', coordinates: [-115.5, 51.2, 1400] },
+          properties: { iata_id: 'YBA', name: 'Banff Good Elev', elevation: 1400 },
+        },
+      ],
+    }),
+  );
+  assert.equal(ecccStations.find(s => s.nativeId === 'YVR')?.elevationM, null);
+  assert.equal(ecccStations.find(s => s.nativeId === 'YBA')?.elevationM, 1400);
+
+  const nowMs = Date.parse('2026-10-26T12:00:00Z');
+  const zephyrStations = parseZephyrStations(
+    JSON.stringify([
+      {
+        _id: 'z-bad',
+        name: 'Bad Zephyr',
+        location: { coordinates: [174.78, -41.29] },
+        lastUpdate: '2026-10-26T11:55:00Z',
+        elevation: 1e9,
+      },
+      {
+        _id: 'z-good',
+        name: 'Good Zephyr',
+        location: { coordinates: [174.78, -41.29] },
+        lastUpdate: '2026-10-26T11:55:00Z',
+        elevation: 420,
+      },
+    ]),
+    nowMs,
+  );
+  assert.equal(zephyrStations.find(s => s.nativeId === 'z-bad')?.elevationM, null);
+  assert.equal(zephyrStations.find(s => s.nativeId === 'z-good')?.elevationM, 420);
 
   // Synoptic FLT_MAX sentinel -> null, Null Island -> dropped, top-level UNITS respected
   const synClassified = classifySynopticResponse(

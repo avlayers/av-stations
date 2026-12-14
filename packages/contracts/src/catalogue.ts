@@ -13,25 +13,14 @@ import {
   type Position,
 } from '@stations/geography';
 import { REGION_CODES, type RegionCode } from '@stations/geography/regions';
+import { MAX_ELEVATION_M, MIN_ELEVATION_M, plausibleElevationM } from './elevation.ts';
 import type { Landform } from './terrain.ts';
 import { LANDFORMS } from './terrain.ts';
 
 /** Compact tile label for constrained UIs (XCTrack). At most 11 characters. */
 export const SHORT_NAME_MAX_LENGTH = 11;
 
-/** Plausible terrestrial elevation bounds in metres (Dead Sea shore to high peaks). */
-export const MIN_ELEVATION_M = -450;
-export const MAX_ELEVATION_M = 6500;
-
-/**
- * Returns `value` when it is a finite elevation within plausible terrestrial
- * bounds (`[-450, 6500]` m), otherwise `null`.
- */
-export function plausibleElevationM(value: number | null | undefined): number | null {
-  if (value === null || value === undefined || !Number.isFinite(value)) return null;
-  if (value < MIN_ELEVATION_M || value > MAX_ELEVATION_M) return null;
-  return value;
-}
+export { MAX_ELEVATION_M, MIN_ELEVATION_M, plausibleElevationM };
 
 export const CATALOGUE_SCHEMA_VERSION = 1;
 

@@ -441,3 +441,9 @@ test('detectStationRelocations flags stations moved > 50 km and ignores small dr
   assert.deepEqual(relocations.map(r => r.uid).sort(), ['synoptic:C4629', 'synoptic:F7258']);
   assert.ok(relocations.every(r => r.distanceKm > 2500));
 });
+
+test('terrain module has no circular runtime dependency on catalogue module', async () => {
+  const terrain = await import('../dist/terrain.js');
+  assert.deepEqual([...terrain.LANDFORMS], ['summit', 'ridge', 'slope', 'valley', 'flat']);
+  assert.equal(typeof terrain.applyLandforms, 'function');
+});

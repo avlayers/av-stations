@@ -67,14 +67,14 @@
     "raws": 2416,
     "snotel": 354,
     "avalanche": 634,
-    "iem": 8410,
+    "iem": 8409,
     "nws": 991,
     "eccc": 845,
     "ndbc": 585,
     "conagua": 0,
     "cwop": 502,
     "wunderground": 1113,
-    "synoptic": 31887,
+    "synoptic": 31882,
     "ambient": 0,
     "climatenet": 29,
     "hydromet_am": 19,
@@ -450,7 +450,7 @@
     "vendors/holfuy.json": {
       "stations": 1191,
       "bytes": 830053,
-      "sha256": "feef269a7b47c6fbd848bf9319a3b5e98dcb0f845b08ac656e6181c4f13bcf23"
+      "sha256": "bfb8be4359d6085269f479532210e024a6a8fcac1fd67d7db507fbb29cd20bcc"
     },
     "vendors/awc.json": {
       "stations": 627,
@@ -460,7 +460,7 @@
     "vendors/windsmobi.json": {
       "stations": 3107,
       "bytes": 2325107,
-      "sha256": "e325edf230b1078bdd22f297aaefbdc507b54626a81a483f10db7da8d4e844b6"
+      "sha256": "1da6a608fef2f2f2d625ef81d9de9014f82fc0b1bd59cb180ade1ad95fed87fc"
     },
     "vendors/windspion.json": {
       "stations": 0,
@@ -503,9 +503,9 @@
       "sha256": "38576453495a008881fc7fda18953f66df3bb5acd8c25d74d56a1cf9b14c3085"
     },
     "vendors/iem.json": {
-      "stations": 8410,
-      "bytes": 5669754,
-      "sha256": "bf4b1c59d824aabe381bbb4464288840b9115bb615c5804184d1abd016109aa6"
+      "stations": 8409,
+      "bytes": 5669004,
+      "sha256": "330874124cc6faebf1e75addd15713b27563cb7215f0ed2b1ecd62705970d3a0"
     },
     "vendors/nws.json": {
       "stations": 991,
@@ -538,9 +538,9 @@
       "sha256": "54f35ccc66756a33fb02b55146c33bed6784ad7eb9edfe1a21e460daeeb91512"
     },
     "vendors/synoptic.json": {
-      "stations": 31887,
-      "bytes": 20632579,
-      "sha256": "cda34062b38e5d95d26c32b9d63ac12a60fabc3f621fbc65e42b9072ba3c7280"
+      "stations": 31882,
+      "bytes": 20629202,
+      "sha256": "c69fb554fb384664a4ae47eb23ac80e2f83e5c4e238e698362d2eae871ed59e4"
     },
     "vendors/ambient.json": {
       "stations": 0,

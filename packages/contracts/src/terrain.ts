@@ -1,9 +1,6 @@
 import { distanceKm } from '@stations/geography';
-import {
-  MAX_ELEVATION_M,
-  defaultCategoryForVendor,
-  type CatalogueStation,
-} from './catalogue.ts';
+import type { CatalogueStation } from './catalogue.ts';
+import { MAX_ELEVATION_M } from './elevation.ts';
 
 /**
  * Landform from two DEM rings. The 1 km ring is the local shape. The 5 km
@@ -127,8 +124,9 @@ export function applyLandforms(
   byUid: Readonly<Record<string, TerrainSample>>,
 ): CatalogueStation[] {
   return stations.map(station => {
-    const category = station.category ?? defaultCategoryForVendor(station.vendor);
-    if (category === 'marine') {
+    const isMarine =
+      station.category === 'marine' || (station.category == null && station.vendor === 'ndbc');
+    if (isMarine) {
       return { ...station, landform: null, tpiM: null };
     }
     const sample = byUid[station.uid];
