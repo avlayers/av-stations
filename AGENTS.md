@@ -33,3 +33,7 @@ and UI.
 
 Do not copy catalogue counts, route tables or unit rules across layers — link
 to the owning doc (or `data/catalogue/manifest.json` for live counts).
+
+## Review
+
+Review every plan and pull request through the [review lenses](https://github.com/avlayers/av-layers/blob/main/docs/review.md) in `av-layers`, which own the lenses, routing, stages, conflict order, and owner decisions.
