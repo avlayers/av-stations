@@ -20,25 +20,32 @@ import { fetchUpstreamStream, fetchUpstreamText } from '@azohra/meteo.station/se
 import {
   formatStationUid,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
+  REGIONS,
   containsPoint,
   coverageForRegions,
   coversPoint,
   inferRegionCode,
+  isRegionCode,
   validPosition,
   type Coverage,
 } from '@stations/geography';
 import type {
   DiscoverOptions,
   ProviderCredentials,
+  ProviderManifest,
   StationNetworkProvider,
 } from './types.ts';
 import { credentialScopedEnvironment } from './freeflight-observations.ts';
 import { isRecentObservation, isRecord } from './observation-values.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 
 export const WINDNERD_DIRECTORY_URL = 'https://windnerd.net/en/stations';
 export const WINDNERD_LOCATIONS_URL = 'https://windnerd.net/api/locations';
@@ -52,8 +59,15 @@ export function filterCatalogueStations(
   const regionSet = new Set(regions);
   const coverage = coverageForRegions(regions);
   return stations.filter(station => {
+    if (station.latitude === 0 && station.longitude === 0) return false;
     if (options.bounds && !containsPoint(options.bounds, station)) return false;
-    if (station.country !== null) return regionSet.has(station.country);
+    if (station.country !== null) {
+      return (
+        isRegionCode(station.country) &&
+        regionSet.has(station.country) &&
+        coversPoint(REGIONS[station.country].coverage, station)
+      );
+    }
     // Coverage is only a coarse discovery filter; it does not assign a country.
     return coversPoint(coverage, station);
   });
@@ -69,8 +83,8 @@ export function stationMetaFromCatalogue(
     sourceLabel,
     pageUrl: station.pageUrl,
     latitude: station.latitude,
-    longitude: station.longitude,
-    timeZone: station.timeZone,
+    longitude: normalizeBoundaryLongitude(station.longitude),
+    timeZone: validIanaTimeZone(station.timeZone),
     elevationM: station.elevationM,
     declaredFavorableDirections: station.declaredFavorableDirections
       ? station.declaredFavorableDirections.map(arc => ({ ...arc }))
@@ -86,9 +100,9 @@ function catalogueConfigIdentity(station: CatalogueStation) {
     id: station.uid,
     name: station.name,
     latitude: station.latitude,
-    longitude: station.longitude,
+    longitude: normalizeBoundaryLongitude(station.longitude),
     elevationM: station.elevationM,
-    timeZone: station.timeZone,
+    timeZone: validIanaTimeZone(station.timeZone),
     pageUrl: station.pageUrl,
   };
 }
@@ -129,14 +143,8 @@ export function windnerdConfigFromCatalogue(station: CatalogueStation): StationC
     return unconfiguredCustomStation(station, 'WindNerd');
   }
   return {
+    ...catalogueConfigIdentity(station),
     vendor: 'windnerd',
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     stationKey,
     locationId,
     hasTemperature: station.capabilities.temperature,
@@ -157,20 +165,15 @@ export function tempestConfigFromCatalogue(
   if (!token || !Number.isInteger(rawStationId) || rawStationId <= 0) {
     return unconfiguredCustomStation(station, 'Tempest');
   }
+  const identity = catalogueConfigIdentity(station);
   const config = {
+    ...identity,
     vendor: 'tempest' as const,
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     stationId: rawStationId,
     token,
   };
   return {
-    ...catalogueConfigIdentity(station),
+    ...identity,
     vendor: 'custom',
     async load({ environment, historyHours, mode }) {
       return loadTempestStation(tempestStationConfigSchema.parse(config), {
@@ -193,22 +196,17 @@ export function ecowittConfigFromCatalogue(
   if (!applicationKey || !apiKey || station.elevationM === null) {
     return unconfiguredCustomStation(station, 'Ecowitt');
   }
+  const identity = catalogueConfigIdentity(station);
   const config = {
+    ...identity,
     vendor: 'ecowitt' as const,
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
-    timeZone: station.timeZone,
-    pageUrl: station.pageUrl,
     applicationKey,
     apiKey,
     mac,
     hasBattery: Boolean(station.capabilities.battery ?? true),
   };
   return {
-    ...catalogueConfigIdentity(station),
+    ...identity,
     vendor: 'custom',
     async load({ environment, historyHours, mode }) {
       return loadEcowittStation(ecowittStationConfigSchema.parse(config), {
@@ -227,20 +225,21 @@ export function campbellConfigFromCatalogue(station: CatalogueStation): StationC
     typeof station.locator.source === 'string'
       ? station.locator.source
       : station.nativeId;
-  const timeZone = station.timeZone;
+  const timeZone = validIanaTimeZone(station.timeZone);
   if (!baseUrl || !timeZone) {
     return unconfiguredCustomStation(station, 'Campbell logger');
   }
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = assertAllowedUpstreamUrl(baseUrl, { allowHttpOrigins: [] }).toString();
+  } catch {
+    return unconfiguredCustomStation(station, 'Campbell logger');
+  }
   return {
+    ...catalogueConfigIdentity(station),
     vendor: 'campbell',
-    id: station.uid,
-    name: station.name,
-    latitude: station.latitude,
-    longitude: station.longitude,
-    elevationM: station.elevationM,
     timeZone,
-    pageUrl: station.pageUrl,
-    baseUrl,
+    baseUrl: validatedBaseUrl,
     source,
     ...(typeof station.locator.currentTable === 'string'
       ? { currentTable: station.locator.currentTable }
@@ -359,6 +358,8 @@ async function probeWindnerdStationInit(
         const loc = parseWindnerdLiveLocation(rawJson.location);
         if (!loc || loc.latitude === null || loc.longitude === null) return null;
         if (!validPosition({ latitude: loc.latitude, longitude: loc.longitude })) return null;
+        if (loc.latitude === 0 && loc.longitude === 0) return null;
+        const elevationM = plausibleElevationM(loc.altitudeM);
         const country = inferRegionCode(
           { latitude: loc.latitude, longitude: loc.longitude },
           countryHint,
@@ -376,17 +377,17 @@ async function probeWindnerdStationInit(
           name,
           latitude: loc.latitude,
           longitude: loc.longitude,
-          elevationM: loc.altitudeM,
+          elevationM,
           country,
           region: null,
-          timeZone: loc.timeZone,
+          timeZone: validIanaTimeZone(loc.timeZone),
           pageUrl: windnerdStationUrl(stationKey),
           category: 'freeflight',
           declaredFavorableDirections: loc.declaredFavorableDirections,
           capabilities: {
             gustLull: true,
             temperature: true,
-            conditions: loc.altitudeM !== null,
+            conditions: elevationM !== null,
             history: true,
             live: true,
             battery: true,
@@ -414,14 +415,26 @@ async function probeWindnerdStationInit(
 
 export function createSeededProvider(
   vendor: StationVendor,
+  manifest: Omit<ProviderManifest, 'discoveryMode'>,
   toConfig: (station: CatalogueStation, credentials?: ProviderCredentials) => StationConfigInput,
 ): StationNetworkProvider {
   const coverage: Coverage = { kind: 'global' };
+  const fullManifest: ProviderManifest = {
+    ...manifest,
+    discoveryMode: 'seeded-only',
+  };
   return {
     vendor,
     coverage,
+    manifest: fullManifest,
+    discoveryMode: 'seeded-only',
     async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
       const seeds = (options.seeds ?? []).filter(station => station.vendor === vendor);
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
       return filterCatalogueStations(seeds, options);
     },
     toStationConfig: toConfig,
@@ -433,6 +446,22 @@ const createSeededAzohraProvider = createSeededProvider;
 export const windnerdProvider: StationNetworkProvider = {
   vendor: 'windnerd',
   coverage: { kind: 'global' },
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: ['locationId'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+      live: true,
+      battery: true,
+      recentSummaries: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windnerd');
     const batches: CatalogueStation[][] = [seeds];
@@ -502,15 +531,52 @@ export const windnerdProvider: StationNetworkProvider = {
 
 export const tempestProvider: StationNetworkProvider = createSeededAzohraProvider(
   'tempest',
+  {
+    secretEnvVars: ['TEMPEST_TOKEN'],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   tempestConfigFromCatalogue,
 );
 
 export const ecowittProvider: StationNetworkProvider = createSeededAzohraProvider(
   'ecowitt',
+  {
+    secretEnvVars: ['ECOWITT_APP_KEY', 'ECOWITT_API_KEY'],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+      battery: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   ecowittConfigFromCatalogue,
 );
 
 export const campbellProvider: StationNetworkProvider = createSeededAzohraProvider(
   'campbell',
+  {
+    secretEnvVars: [],
+    requiredLocatorKeys: ['baseUrl'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+  },
   station => campbellConfigFromCatalogue(station),
 );

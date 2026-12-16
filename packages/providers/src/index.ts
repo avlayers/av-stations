@@ -30,7 +30,12 @@ export {
 
 export type {
   DiscoverOptions,
+  DiscoveryLedgerReport,
+  DiscoveryMode,
+  DiscoveryRegionLedger,
   ProviderCredentials,
+  ProviderManifest,
+  ProviderStationDefaults,
   StationNetworkProvider,
 } from './types.ts';
 
@@ -70,6 +75,7 @@ export {
   HOLFUY_WIDGET_JSON_URL,
   holfuyProvider,
   loadHolfuyStation,
+  normalizeHolfuyCountry,
   parseHolfuyObservation,
   parseHolfuyStationsList,
   parseHolfuyWeatherPageHtml,
@@ -231,35 +237,56 @@ export {
 } from './conagua.ts';
 
 export {
-  AMBIENT_DEVICES_URL,
   FINDU_NEAR_WX_URL,
   FINDU_RAW_WX_URL,
+  cwopProvider,
+  loadCwopStation,
+  parseAprsWxPacket,
+} from './cwop.ts';
+
+export {
+  DEFAULT_SYNOPTIC_WITHIN_MINUTES,
   SYNOPTIC_AUTH_URL,
   SYNOPTIC_LATEST_URL,
-  WINDY_PWS_URL,
-  WU_PWS_CURRENT_URL,
-  WU_PWS_NEAR_URL,
-  ambientProvider,
-  cwopProvider,
-  loadAmbientStation,
-  loadCwopStation,
+  SYNOPTIC_US_STATE_BATCHES,
+  classifySynopticError,
+  classifySynopticResponse,
   loadSynopticStation,
-  loadWindyStation,
-  loadWuPwsStation,
-  parseAmbientDeviceObservation,
-  parseAprsWxPacket,
   parseSynopticLatest,
   parseSynopticLatestStations,
   parseSynopticStationEntry,
-  parseWindyPwsResponse,
+  resolveSynopticToken,
+  selectSynopticToken,
+  synopticProvider,
+  type SynopticClassifiedResponse,
+  type SynopticParsedStation,
+  type SynopticQueryDiagnostic,
+  type SynopticQueryOutcome,
+  type SynopticSelectedToken,
+} from './synoptic.ts';
+
+export {
+  WU_PWS_CURRENT_URL,
+  WU_PWS_NEAR_URL,
+  loadWuPwsStation,
   parseWuNearLocations,
   parseWuPwsCurrent,
-  resolveSynopticToken,
-  synopticProvider,
-  windyProvider,
   wundergroundProvider,
-  type SynopticParsedStation,
-} from './cwop.ts';
+} from './wunderground.ts';
+
+export {
+  AMBIENT_DEVICES_URL,
+  ambientProvider,
+  loadAmbientStation,
+  parseAmbientDeviceObservation,
+} from './ambient.ts';
+
+export {
+  WINDY_PWS_URL,
+  loadWindyStation,
+  parseWindyPwsResponse,
+  windyProvider,
+} from './windy.ts';
 
 export {
   ARMENIA_WMO_SYNOP_STATIONS,
@@ -333,11 +360,28 @@ export {
 
 export {
   DEFAULT_MAX_FEED_STATIONS,
+  DEFAULT_MAX_MEMOIZED_CATALOGUE_STATIONS,
   createStationsApiHandler,
+  decodeCatalogueCursor,
+  encodeCatalogueCursor,
   type StationsApiHandlerOptions,
   type StationCachePolicy,
   type StationRequestContext,
 } from './handler.ts';
+
+export {
+  appendVaryHeader,
+  applyCorsHeaders,
+  parseCorsPolicy,
+  type CorsPolicy,
+} from './cors.ts';
+
+export {
+  prewarmBatchFeedCache,
+  type BatchPreloadOptions,
+  type BatchPreloadResult,
+  type BatchSharedFailure,
+} from './batch.ts';
 
 export {
   liveCatalogueVendors,
@@ -347,10 +391,26 @@ export {
 } from './live-catalogue.ts';
 
 export {
+  assembleMapSnapshot,
+  buildMapDirectoryForCatalogue,
+  type AssembleMapSnapshotOptions,
+  type AssembledMapSnapshot,
+  type AssembledScopeSnapshot,
+  type BuiltMapDirectory,
+} from './map-snapshot.ts';
+
+export {
   MAX_OBSERVATION_AGE_DAYS,
   MAX_OBSERVATION_AGE_MS,
   MAX_OBSERVATION_AGE_SECONDS,
   isRecentObservation,
 } from './observation-values.ts';
 
-export { createProviderFetch, type ProviderFetchOptions, type ProviderRateLimit } from './transport.ts';
+export {
+  LEGACY_HTTP_UPSTREAM_ORIGINS,
+  assertAllowedUpstreamUrl,
+  createProviderFetch,
+  type ProviderFetchOptions,
+  type ProviderRateLimit,
+  type UpstreamUrlOptions,
+} from './transport.ts';

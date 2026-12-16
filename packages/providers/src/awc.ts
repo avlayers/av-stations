@@ -26,8 +26,10 @@ import {
 } from './server.ts';
 import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
+  MAX_FUTURE_SKEW_MS,
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -47,6 +49,12 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 export const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
 const CACHE_TTL_SECONDS = 120;
+/** Highest commercial aerodrome on Earth is ~4,411 m; higher AWC values are feet-as-meters corruption. */
+const MAX_AIRPORT_ELEVATION_M = 4500;
+
+export function awcStationCacheKey(nativeId: string): string {
+  return `awc/metar/${nativeId.trim().toUpperCase()}`;
+}
 
 export type AwcStationConfig = {
   readonly station: CatalogueStation;
@@ -75,7 +83,11 @@ export function parseAwcMetarEntry(raw: unknown): AwcParsedMetar | null {
   const country = inferRegionCode({ latitude, longitude });
   const name =
     typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name.trim() : icaoId;
-  const elevationM = finiteNumber(raw.elev);
+  const elevRaw = finiteNumber(raw.elev);
+  const elevationM =
+    elevRaw !== null && elevRaw <= MAX_AIRPORT_ELEVATION_M
+      ? plausibleElevationM(elevRaw)
+      : null;
 
   const station: CatalogueStation = {
     uid: formatStationUid('awc', icaoId),
@@ -177,21 +189,31 @@ export function parseAwcMetarList(
 export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterOptions>({
   meta: ({ station }) => stationMetaFromCatalogue(station, 'NOAA AWC METAR'),
   load: async ({ station }, { environment, options }) => {
+    const normalizedId = station.nativeId.trim().toUpperCase();
     const url = new URL(options.metarUrl ?? AWC_METAR_URL);
-    url.searchParams.set('ids', station.nativeId);
+    url.searchParams.set('ids', normalizedId);
     url.searchParams.set('format', 'json');
 
     const text = await fetchUpstreamText(environment, {
       url,
-      cacheKey: `awc/metar/${station.nativeId}`,
+      cacheKey: awcStationCacheKey(normalizedId),
       cacheTtlSeconds: CACHE_TTL_SECONDS,
-      subject: `AWC METAR ${station.nativeId}`,
+      subject: `AWC METAR ${normalizedId}`,
     });
-    const parsed = parseAwcMetarList(text).find(
-      entry => entry.station.nativeId === station.nativeId.toUpperCase(),
-    );
+    const nowMs = environment.now().getTime();
+    let parsed: AwcParsedMetar | null = null;
+    let newestMs = -Infinity;
+    for (const entry of parseAwcMetarList(text)) {
+      if (entry.station.nativeId !== normalizedId) continue;
+      const obsMs = Date.parse(entry.reading.observedAt);
+      if (!Number.isFinite(obsMs) || obsMs > nowMs + MAX_FUTURE_SKEW_MS) continue;
+      if (obsMs > newestMs) {
+        newestMs = obsMs;
+        parsed = entry;
+      }
+    }
     if (!parsed) {
-      throw new Error(`AWC returned no METAR observation for ${station.nativeId}`);
+      throw new Error(`AWC returned no METAR observation for ${normalizedId}`);
     }
     return {
       reading: parsed.reading,
@@ -216,6 +238,29 @@ const coverage: Coverage = { kind: 'global' };
 export const awcProvider: StationNetworkProvider = {
   vendor: 'awc',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'awc');
     const batches: CatalogueStation[][] = [seeds];
@@ -240,7 +285,16 @@ export const awcProvider: StationNetworkProvider = {
             subject: 'AWC regional METAR discovery', limitBytes: 2 * 1024 * 1024,
           });
           const parsed = parseAwcMetarList(text, (error, index) => {
-            logUpstreamFailure(environment, 'Skipped invalid AWC discovery entry', error, { index });
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: 'Skipped invalid AWC discovery entry',
+              detail: {
+                index,
+                kind: 'entry_skip',
+                error: error instanceof Error ? error.message : String(error),
+              },
+            });
           });
           batches.push(parsed.map(entry => entry.station));
           const raw: unknown = text.trim() ? JSON.parse(text) : [];

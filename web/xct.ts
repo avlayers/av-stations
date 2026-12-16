@@ -51,7 +51,8 @@ import {
   type StationCategory,
 } from '@stations/contracts';
 import { bearingDeg, distanceKm, type Position } from '@stations/geography';
-import { loadNearbyWind, observationAgeMs, type NearbyWindObservation } from './xct-feed.ts';
+import { loadNearbyWind, observationAgeMs } from './xct-feed.ts';
+import { mergeXctPollResult, type RetainedObservation } from './live-state.ts';
 
 declare global {
   interface Window {
@@ -93,6 +94,9 @@ const ELEV_WINDOW_M = 400;
 const ELEV_LEVEL_M = 15;
 /** Room past the station window so the slider can sit above or below it. */
 const ELEV_SLIDER_PAD_M = 400;
+/** Plausible physical station elevations (Dead Sea to high mountain telemetry). */
+const MIN_STATION_ELEVATION_M = -450;
+const MAX_STATION_ELEVATION_M = 6500;
 
 /**
  * Wind colour in km/h, on the rounded average the tile shows.
@@ -188,7 +192,6 @@ let altDragging = false;
 /** True while the slider's min, max, or value are being written from code. */
 let altSyncing = false;
 let debugPosition: Position | null = null;
-type RetainedObservation = NearbyWindObservation & { refreshFailed: boolean };
 const liveByUid = new Map<string, RetainedObservation>();
 let feedOnline: boolean | null = null;
 let geoError: string | null = null;
@@ -200,9 +203,13 @@ let pollInFlight = false;
 let partialFailureCount = 0;
 let coverageLimited = false;
 let requestController: AbortController | null = null;
-/** Raw bridge identity (`lat,lon,time`); resets the fix clock only when this changes. */
-let nativePayloadKey: string | null = null;
-let fixReceivedAtMs = 0;
+type FixTimeClass = 'epoch' | 'time-of-day' | 'absent';
+/** Raw bridge identity (`lat,lon,time`); preserved across stale transitions so frozen payloads never revive. */
+let lastSeenPayloadKey: string | null = null;
+let lastSeenTimeClass: FixTimeClass | null = null;
+let lastSeenEpochWallAligned = false;
+let fixMonoMs = 0;
+let fixWallMs = 0;
 let fixAgeAtReceiptMs = 0;
 let browserFixActive = false;
 const tileMarkup = new WeakMap<HTMLElement, string>();
@@ -265,6 +272,31 @@ function parseAltitudeM(raw: unknown): number | null {
   return null;
 }
 
+function sanitizeElevationM(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  if (value < MIN_STATION_ELEVATION_M || value > MAX_STATION_ELEVATION_M) return null;
+  return value;
+}
+
+function hasVerticalLock(fix: Record<string, unknown>): boolean {
+  if (fix.hasAltitude === true || fix.hasAltitude === 1 || fix.hasAltitude === 'true') return true;
+  const vAcc = parseAltitudeM(fix.verticalAccuracy ?? fix.altitudeAccuracy);
+  if (vAcc !== null && vAcc > 0) return true;
+  if (typeof fix.fixType === 'number' && fix.fixType >= 3) return true;
+  if (typeof fix.fixType === 'string' && /3d/i.test(fix.fixType)) return true;
+  return false;
+}
+
+function parseNativeAltitudeM(fix: Record<string, unknown>): number | null {
+  const altGps = parseAltitudeM(fix.altGps);
+  // 2D Android/XCTrack fixes report altGps: 0 without vertical lock.
+  if (altGps !== null && (altGps !== 0 || hasVerticalLock(fix))) {
+    return altGps;
+  }
+  return parseAltitudeM(fix.altBaro) ?? parseAltitudeM(fix.alt) ??
+    parseAltitudeM(fix.altitude) ?? parseAltitudeM(fix.elevation);
+}
+
 function applySizeFactor(): void {
   const size = Number(getParam('size') ?? '0');
   if (Number.isFinite(size) && size > 1 && size <= 100) {
@@ -313,38 +345,68 @@ function isExplicitlyInvalidFix(flag: unknown): boolean {
   return flag === false || flag === 0 || flag === 'false' || flag === '0';
 }
 
+type ParsedFixTime =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'time-of-day'; readonly secondsOfDay: number }
+  | { readonly kind: 'epoch'; readonly timeMs: number };
+
+const SECONDS_PER_DAY = 86_400;
+
 /**
- * Epoch milliseconds when `raw` is unix seconds/ms or an ISO date.
- * Small time-of-day numbers become 1970 dates — callers must not treat those
- * as wall-clock proof of a live fix.
+ * Classify `fix.time` into epoch ms, 0..86399 seconds-of-day (including midnight 0),
+ * or absent/unparseable.
  */
-function fixTimestampMs(raw: unknown): number | null {
+function classifyFixTime(raw: unknown): ParsedFixTime {
+  if (raw === null || raw === undefined) return { kind: 'absent' };
   let value: number;
   if (typeof raw === 'number') {
     value = raw;
   } else if (typeof raw === 'string' && raw.trim() !== '') {
     const asNumber = Number(raw);
-    value = Number.isFinite(asNumber) ? asNumber : Date.parse(raw);
+    if (Number.isFinite(asNumber)) {
+      value = asNumber;
+    } else {
+      const parsed = Date.parse(raw);
+      return Number.isFinite(parsed) && parsed > 0 ? { kind: 'epoch', timeMs: parsed } : { kind: 'absent' };
+    }
   } else {
-    return null;
+    return { kind: 'absent' };
   }
-  if (!Number.isFinite(value) || value <= 0) return null;
-  if (value < 100_000_000_000) value *= 1_000;
-  return value;
+  if (!Number.isFinite(value) || value < 0) return { kind: 'absent' };
+  if (value < SECONDS_PER_DAY) return { kind: 'time-of-day', secondsOfDay: value };
+  const timeMs = value < 100_000_000_000 ? value * 1_000 : value;
+  return { kind: 'epoch', timeMs };
+}
+
+/** Signed shortest delta (ms) modulo 86,400s: positive when `fixSec` is in the past. */
+function todSignedDeltaMs(refSec: number, fixSec: number): number {
+  let deltaSec = (((refSec - fixSec) % SECONDS_PER_DAY) + SECONDS_PER_DAY) % SECONDS_PER_DAY;
+  if (deltaSec > SECONDS_PER_DAY / 2) deltaSec -= SECONDS_PER_DAY;
+  return deltaSec * 1_000;
 }
 
 /**
  * Wall-clock age for a bridge/browser timestamp that is near `Date.now()`.
  * Returns null when the field is missing, unusable, or skewed too far to trust
- * (time-of-day, multi-hour clock error). A plausible recent unix time older
- * than {@link FIX_MAX_AGE_MS} returns that age so the caller can reject it.
+ * (multi-hour clock error). A plausible recent time older than {@link FIX_MAX_AGE_MS}
+ * returns that age so the caller can reject it.
  */
 const PLAUSIBLE_FIX_SKEW_MS = 15 * 60_000;
 
-function wallClockAgeMs(raw: unknown): number | null {
-  const timeMs = fixTimestampMs(raw);
-  if (timeMs === null) return null;
-  const ageMs = Date.now() - timeMs;
+function wallClockAgeMs(parsed: ParsedFixTime): number | null {
+  if (parsed.kind === 'absent') return null;
+  let ageMs: number;
+  if (parsed.kind === 'time-of-day') {
+    const nowMs = Date.now();
+    const utcSec = (((nowMs % (SECONDS_PER_DAY * 1_000)) + SECONDS_PER_DAY * 1_000) % (SECONDS_PER_DAY * 1_000)) / 1_000;
+    const nowDate = new Date(nowMs);
+    const localSec = nowDate.getHours() * 3600 + nowDate.getMinutes() * 60 + nowDate.getSeconds() + nowDate.getMilliseconds() / 1_000;
+    const utcDelta = todSignedDeltaMs(utcSec, parsed.secondsOfDay);
+    const localDelta = todSignedDeltaMs(localSec, parsed.secondsOfDay);
+    ageMs = Math.abs(utcDelta) <= Math.abs(localDelta) ? utcDelta : localDelta;
+  } else {
+    ageMs = Date.now() - parsed.timeMs;
+  }
   if (Math.abs(ageMs) <= FIX_MAX_AGE_MS) return Math.max(0, ageMs);
   // Recent past beyond the live window — treat as a real but stale GPS time.
   if (ageMs > FIX_MAX_AGE_MS && ageMs <= PLAUSIBLE_FIX_SKEW_MS) return ageMs;
@@ -360,12 +422,15 @@ function invalidatePosition(message: string): void {
   myPosition = null;
   myAltitudeM = null;
   browserFixActive = false;
-  nativePayloadKey = null;
   geoError = message;
 }
 
 function currentFixAgeMs(): number {
-  return fixAgeAtReceiptMs + Math.max(0, performance.now() - fixReceivedAtMs);
+  const elapsedMs = Math.max(
+    Math.max(0, performance.now() - fixMonoMs),
+    Math.max(0, Date.now() - fixWallMs),
+  );
+  return fixAgeAtReceiptMs + elapsedMs;
 }
 
 type XcTrackRead =
@@ -390,21 +455,31 @@ function readXcTrackPosition(): XcTrackRead {
       return { kind: 'unavailable' };
     }
 
-    const ageFromWall = wallClockAgeMs(fix.time);
-    if (ageFromWall !== null && ageFromWall > FIX_MAX_AGE_MS) return { kind: 'stale' };
-
-    // Re-reading a frozen native payload must not reset its expiration clock.
+    const parsedTime = classifyFixTime(fix.time);
+    const ageFromWall = wallClockAgeMs(parsedTime);
+    // Re-reading a frozen native payload must not reset its expiration clock or
+    // revive it after stale transitions / >15m epoch skew cutoffs.
     const payloadKey = `${latitude},${longitude},${String(fix.time)}`;
-    if (payloadKey !== nativePayloadKey) {
-      nativePayloadKey = payloadKey;
-      fixReceivedAtMs = performance.now();
-      fixAgeAtReceiptMs = ageFromWall ?? 0;
+    if (payloadKey !== lastSeenPayloadKey) {
+      const downgradedEpoch = lastSeenTimeClass === 'epoch' && lastSeenEpochWallAligned &&
+        parsedTime.kind === 'epoch' && Date.now() - parsedTime.timeMs > FIX_MAX_AGE_MS;
+      lastSeenPayloadKey = payloadKey;
+      lastSeenTimeClass = parsedTime.kind;
+      if (parsedTime.kind === 'epoch' && ageFromWall !== null) {
+        lastSeenEpochWallAligned = true;
+      } else if (parsedTime.kind !== 'epoch') {
+        lastSeenEpochWallAligned = false;
+      }
+      fixMonoMs = performance.now();
+      fixWallMs = Date.now();
+      fixAgeAtReceiptMs = downgradedEpoch
+        ? Math.max(FIX_MAX_AGE_MS + 1, Date.now() - parsedTime.timeMs)
+        : (ageFromWall ?? 0);
     }
+    if (ageFromWall !== null && ageFromWall > FIX_MAX_AGE_MS) return { kind: 'stale' };
     if (currentFixAgeMs() > FIX_MAX_AGE_MS) return { kind: 'stale' };
 
-    myAltitudeM = parseAltitudeM(getParam('alt')) ??
-      parseAltitudeM(fix.altGps) ?? parseAltitudeM(fix.alt) ??
-      parseAltitudeM(fix.altitude) ?? parseAltitudeM(fix.elevation);
+    myAltitudeM = parseAltitudeM(getParam('alt')) ?? parseNativeAltitudeM(fix);
     return { kind: 'ok', position: { latitude, longitude } };
   } catch {
     return { kind: 'unavailable' };
@@ -494,7 +569,8 @@ function startGeolocationFallback(): void {
         updateView();
         return;
       }
-      fixReceivedAtMs = performance.now();
+      fixMonoMs = performance.now();
+      fixWallMs = Date.now();
       fixAgeAtReceiptMs = usableUnix && Math.abs(Date.now() - pos.timestamp) <= FIX_MAX_AGE_MS
         ? Math.max(0, Date.now() - pos.timestamp)
         : 0;
@@ -534,11 +610,20 @@ function clearIntervalTimer(id: number | null): null {
   return null;
 }
 
-/** Stop periodic bridge reads, feed polls, retries, and browser GPS. */
+function abortInFlightPoll(): void {
+  if (requestController === null) return;
+  const controller = requestController;
+  requestController = null;
+  pollInFlight = false;
+  controller.abort();
+}
+
+/** Stop periodic bridge reads, feed polls, retries, in-flight requests, and browser GPS. */
 function stopPolling(): void {
   viewTimer = clearIntervalTimer(viewTimer);
   feedTimer = clearIntervalTimer(feedTimer);
   clearFeedRetry();
+  abortInFlightPoll();
   stopBrowserGeolocation();
 }
 
@@ -674,7 +759,7 @@ function landformShade(landform: Landform | null): string {
 }
 
 function terrainForStation(station: Station, category: StationCategory): TerrainKind {
-  const elev = station.elevationM;
+  const elev = sanitizeElevationM(station.elevationM);
   if (elev !== null && myAltitudeM !== null) {
     return elev > myAltitudeM + PEAK_ABOVE_PILOT_M ? 'peak' : 'valley';
   }
@@ -722,7 +807,7 @@ function buildTileModels(center: Position, nowMs: number): TileModel[] {
 
     tiles.push({
       uid: station.id,
-      name: station.name,
+      name: entry.shortName ?? station.name,
       category,
       landform: entry.landform,
       terrain: terrainForStation(station, category),
@@ -738,12 +823,17 @@ function buildTileModels(center: Position, nowMs: number): TileModel[] {
       ageMinutes: Math.round(ageMs / 60_000),
       ageMs,
       staleAfterMs: thresholds.staleAfterMs,
-      elevationM: station.elevationM,
+      elevationM: sanitizeElevationM(station.elevationM),
       refreshFailed: entry.refreshFailed,
     });
   }
 
-  tiles.sort((a, b) => a.distanceKm - b.distanceKm);
+  tiles.sort((a, b) => {
+    const aStale = a.freshness === 'stale' ? 1 : 0;
+    const bStale = b.freshness === 'stale' ? 1 : 0;
+    if (aStale !== bStale) return aStale - bStale;
+    return a.distanceKm - b.distanceKm;
+  });
   return tiles.slice(0, MAX_TILES);
 }
 
@@ -920,11 +1010,27 @@ function syncAltBar(bounds: ElevWindow | null): void {
     altSyncing = false;
   }
   altReadoutEl.textContent = `${Math.round(you)} m`;
+  const overridden = altOverrideM !== null;
+  altReadoutEl.classList.toggle('is-override', overridden);
+  if (overridden) {
+    altReadoutEl.title = 'Tap to reset to fix altitude';
+    altReadoutEl.setAttribute('role', 'button');
+    altReadoutEl.setAttribute('tabindex', '0');
+  } else {
+    altReadoutEl.title = '';
+    altReadoutEl.removeAttribute('role');
+    altReadoutEl.removeAttribute('tabindex');
+  }
 }
 
 function bindAltSlider(): void {
   const stopDrag = (): void => {
     altDragging = false;
+  };
+  const clearOverride = (): void => {
+    if (altOverrideM === null) return;
+    altOverrideM = null;
+    updateView();
   };
   altSliderEl.addEventListener('pointerdown', () => {
     altDragging = true;
@@ -937,6 +1043,13 @@ function bindAltSlider(): void {
     if (!Number.isFinite(next)) return;
     altOverrideM = next;
     updateView();
+  });
+  altReadoutEl.addEventListener('click', clearOverride);
+  altReadoutEl.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      clearOverride();
+    }
   });
 }
 
@@ -1094,8 +1207,9 @@ async function pollFeed(): Promise<void> {
   }
 
   clearFeedRetry();
+  const controller = new AbortController();
   pollInFlight = true;
-  requestController = new AbortController();
+  requestController = controller;
   try {
     const result = await loadNearbyWind(client,
       {
@@ -1104,40 +1218,29 @@ async function pollFeed(): Promise<void> {
         categories: parseCategories(),
         maxAgeMs: parseMaxAgeMs(),
       },
-      { timeoutMs: FEED_TIMEOUT_MS, signal: requestController.signal },
+      { timeoutMs: FEED_TIMEOUT_MS, signal: controller.signal },
     );
+    if (controller.signal.aborted || requestController !== controller) return;
     if (result.catalogueError) {
       // Hidden: keep last good tiles; resume polls. Do not arm a background retry.
       if (pageIsVisible()) markFeedFailed();
       return;
     }
-    const candidates = new Set(result.candidateUids);
-    const failed = new Set(result.failedUids);
-    const refreshed = new Set(result.observations.map(entry => entry.station.id));
-    for (const [uid, entry] of liveByUid) {
-      // Keep only failed candidates' last good observations, with their ORIGINAL
-      // time anchor. A successful expiry or new search never resurrects old data.
-      if (!candidates.has(uid) || (!failed.has(uid) && !refreshed.has(uid)) ||
-          observationAgeMs(entry) > parseMaxAgeMs()) liveByUid.delete(uid);
-      else entry.refreshFailed = failed.has(uid);
-    }
-    for (const entry of result.observations) {
-      if (observationAgeMs(entry) <= parseMaxAgeMs()) {
-        liveByUid.set(entry.station.id, { ...entry, refreshFailed: false });
-      } else liveByUid.delete(entry.station.id);
-    }
-    partialFailureCount = failed.size;
+    mergeXctPollResult(liveByUid, result, parseMaxAgeMs());
+    partialFailureCount = new Set(result.failedUids).size;
     coverageLimited = result.coverageLimited;
     setOnlineState(result.feedErrors.length === 0);
     if (result.feedErrors.length > 0) scheduleFeedRetry();
     updateView();
   } catch {
-    // pagehide abort (and any hard throw). Quiet if we are no longer on screen.
-    if (!pageIsVisible() || requestController?.signal.aborted) return;
+    // pagehide / suspend / reconnect abort (and any hard throw). Quiet if aborted or hidden.
+    if (!pageIsVisible() || controller.signal.aborted || requestController !== controller) return;
     markFeedFailed();
   } finally {
-    requestController = null;
-    pollInFlight = false;
+    if (requestController === controller) {
+      requestController = null;
+      pollInFlight = false;
+    }
   }
 }
 
@@ -1161,8 +1264,11 @@ async function bootstrap(): Promise<void> {
       stopPolling();
     }
   });
-  window.addEventListener('online', () => { void pollFeed(); });
-  window.addEventListener('pagehide', () => { requestController?.abort(); });
+  window.addEventListener('online', () => {
+    abortInFlightPoll();
+    void pollFeed();
+  });
+  window.addEventListener('pagehide', () => { abortInFlightPoll(); });
   await pollFeed();
 }
 

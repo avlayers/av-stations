@@ -19,6 +19,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -29,13 +31,18 @@ import {
   validPosition,
   type Bounds,
   type Coverage,
+  type RegionCode,
 } from '@stations/geography';
 import {
   customStationConfig,
   filterCatalogueStations,
   stationMetaFromCatalogue,
 } from './azohra-vendors.ts';
-import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
+import type {
+  DiscoverOptions,
+  DiscoveryRegionLedger,
+  StationNetworkProvider,
+} from './types.ts';
 import {
   MAX_OBSERVATION_AGE_SECONDS,
   isRecentObservation,
@@ -48,6 +55,8 @@ import {
 
 export const WINDSMOBI_STATIONS_URL = 'https://winds.mobi/api/2.3/stations/';
 const CACHE_TTL_SECONDS = 60;
+/** Highest commercial aerodrome on Earth is ~4,411 m; higher METAR values are feet-as-meters corruption. */
+const MAX_AIRPORT_ELEVATION_M = 4500;
 
 export type WindsMobiStationConfig = {
   readonly station: CatalogueStation;
@@ -134,22 +143,26 @@ export function parseWindsMobiEntry(raw: unknown): WindsMobiParsedEntry | null {
   }
 
   const country = inferRegionCode({ latitude, longitude });
-  const tz =
-    typeof raw.tz === 'string' && raw.tz.trim()
-      ? raw.tz.trim()
-      : null;
+  const tz = validIanaTimeZone(raw.tz);
 
   const name =
     (typeof raw.name === 'string' && raw.name.trim()) ||
     (typeof raw.short === 'string' && raw.short.trim()) ||
     nativeId;
-  const elevationM = finiteNumber(raw.alt);
   const pvCode = typeof raw['pv-code'] === 'string' ? raw['pv-code'] : null;
   const pvId =
     typeof raw['pv-id'] === 'string' || typeof raw['pv-id'] === 'number'
       ? String(raw['pv-id'])
       : null;
   const pvName = typeof raw['pv-name'] === 'string' ? raw['pv-name'] : 'winds.mobi';
+  const nativeAlias = nativeAliasForWindsMobi(pvCode, pvId);
+  const isMetarAirport =
+    pvCode?.trim().toLowerCase() === 'metar' || Boolean(nativeAlias?.startsWith('awc:'));
+  const altRaw = finiteNumber(raw.alt);
+  const elevationM =
+    altRaw !== null && (!isMetarAirport || altRaw <= MAX_AIRPORT_ELEVATION_M)
+      ? plausibleElevationM(altRaw)
+      : null;
 
   const urlObj = isRecord(raw.url) ? raw.url : null;
   const pageUrl =
@@ -161,7 +174,6 @@ export function parseWindsMobiEntry(raw: unknown): WindsMobiParsedEntry | null {
           : null)) ??
     `https://winds.mobi/stations/view/${encodeURIComponent(nativeId)}`;
 
-  const nativeAlias = nativeAliasForWindsMobi(pvCode, pvId);
   const reading = isRecord(raw.last) ? parseWindsMobiMeasure(raw.last) : null;
 
   const station: CatalogueStation = {
@@ -316,10 +328,31 @@ function buildWindsMobiBoxUrl(baseUrl: string, bounds: Bounds): URL {
 }
 
 const coverage: Coverage = { kind: 'global' };
+const MAX_SUBDIVISION_REQUESTS = 40;
+
+interface WindsMobiBoxTask {
+  readonly bounds: Bounds;
+  readonly region: RegionCode | null;
+  readonly depth: number;
+}
 
 export const windsMobiProvider: StationNetworkProvider = {
   vendor: 'windsmobi',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  discoveryMode: 'enumerated',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windsmobi');
     const batches: CatalogueStation[][] = [seeds];
@@ -327,26 +360,35 @@ export const windsMobiProvider: StationNetworkProvider = {
     if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
       const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
-      const envelopes: Bounds[] = options.bounds
-        ? [options.bounds]
+      const baseTasks: WindsMobiBoxTask[] = options.bounds
+        ? [{ bounds: options.bounds, region: null, depth: 0 }]
         : regions.flatMap(code => {
             const env = regionDescriptor(code).envelope;
-            return tileBounds(env, 12, 18);
+            return tileBounds(env, 12, 18).map(bounds => ({
+              bounds,
+              region: code,
+              depth: 0,
+            }));
           });
 
       const nowMs = environment.now().getTime();
-      const queue: { bounds: Bounds; depth: number }[] = envelopes.map(bounds => ({
-        bounds,
-        depth: 0,
-      }));
+      const regionStats = new Map<RegionCode, { expected: number; completed: number }>();
+      for (const task of baseTasks) {
+        if (task.region !== null) {
+          const entry = regionStats.get(task.region) ?? { expected: 0, completed: 0 };
+          entry.expected += 1;
+          regionStats.set(task.region, entry);
+        }
+      }
 
+      let expectedQueries = baseTasks.length;
+      let completedQueries = 0;
+      const subdivisionQueue: WindsMobiBoxTask[] = [];
       const concurrency = 6;
-      let requests = 0;
-      while (queue.length > 0 && requests < 60) {
-        const slice = queue.splice(0, Math.min(concurrency, 60 - requests));
-        requests += slice.length;
+
+      const executeSlice = async (slice: readonly WindsMobiBoxTask[]): Promise<void> => {
         const tileBatches = await Promise.all(
-          slice.map(async ({ bounds: box, depth }) => {
+          slice.map(async ({ bounds: box, region, depth }) => {
             try {
               const url = buildWindsMobiBoxUrl(WINDSMOBI_STATIONS_URL, box);
               const text = await fetchUpstreamText(environment, {
@@ -357,6 +399,11 @@ export const windsMobiProvider: StationNetworkProvider = {
                 limitBytes: 2 * 1024 * 1024,
               });
               const parsed = parseWindsMobiList(text);
+              completedQueries += 1;
+              if (region !== null) {
+                const entry = regionStats.get(region);
+                if (entry) entry.completed += 1;
+              }
               const active = parsed.filter(
                 entry =>
                   entry.reading !== null &&
@@ -366,11 +413,11 @@ export const windsMobiProvider: StationNetworkProvider = {
                 const [west, south, east, north] = box;
                 const midLon = (west + east) / 2;
                 const midLat = (south + north) / 2;
-                queue.push(
-                  { bounds: [west, south, midLon, midLat], depth: depth + 1 },
-                  { bounds: [midLon, south, east, midLat], depth: depth + 1 },
-                  { bounds: [west, midLat, midLon, north], depth: depth + 1 },
-                  { bounds: [midLon, midLat, east, north], depth: depth + 1 },
+                subdivisionQueue.push(
+                  { bounds: [west, south, midLon, midLat], region, depth: depth + 1 },
+                  { bounds: [midLon, south, east, midLat], region, depth: depth + 1 },
+                  { bounds: [west, midLat, midLon, north], region, depth: depth + 1 },
+                  { bounds: [midLon, midLat, east, north], region, depth: depth + 1 },
                 );
               }
               return active.map(entry => entry.station);
@@ -380,7 +427,47 @@ export const windsMobiProvider: StationNetworkProvider = {
           }),
         );
         for (const batch of tileBatches) batches.push(batch);
+      };
+
+      // Phase 1: Execute ALL base regional boxes (all 66 across US/CA/MX/AM/NZ)
+      // before allocating any budget to dense-tile subdivisions.
+      for (let i = 0; i < baseTasks.length; i += concurrency) {
+        await executeSlice(baseTasks.slice(i, i + concurrency));
       }
+
+      // Phase 2: Spend bounded subdivision budget on tiles that hit the 500-station cap.
+      let subdivisionRequests = 0;
+      while (subdivisionQueue.length > 0 && subdivisionRequests < MAX_SUBDIVISION_REQUESTS) {
+        const slice = subdivisionQueue.splice(
+          0,
+          Math.min(concurrency, MAX_SUBDIVISION_REQUESTS - subdivisionRequests),
+        );
+        subdivisionRequests += slice.length;
+        expectedQueries += slice.length;
+        for (const task of slice) {
+          if (task.region !== null) {
+            const entry = regionStats.get(task.region);
+            if (entry) entry.expected += 1;
+          }
+        }
+        await executeSlice(slice);
+      }
+
+      const byRegion: Partial<Record<RegionCode, DiscoveryRegionLedger>> = {};
+      for (const [code, stats] of regionStats.entries()) {
+        byRegion[code] = {
+          discoveryMode: 'enumerated',
+          expectedQueries: stats.expected,
+          completedQueries: stats.completed,
+        };
+      }
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'enumerated',
+        expectedQueries,
+        completedQueries,
+        ...(regionStats.size > 0 ? { byRegion } : {}),
+      });
+
       for (const providerCode of ['holfuy', 'pioupiou']) {
         try {
           const url = new URL(WINDSMOBI_STATIONS_URL);
@@ -423,6 +510,12 @@ export const windsMobiProvider: StationNetworkProvider = {
           // Best-effort provider sweep
         }
       }
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
+      });
     }
 
     return filterCatalogueStations(mergeCatalogueStations(batches), {

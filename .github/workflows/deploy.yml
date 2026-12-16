@@ -3,6 +3,12 @@ name: Deploy
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - 'plugins/windy/**'
+      - '.github/workflows/catalogue.yml'
+      - '.github/workflows/windy-plugin.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,6 +30,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -32,16 +40,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build packages and explorer assets
         run: pnpm build
-      - name: Deploy Worker and static assets
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4.153.0"
-          packageManager: pnpm
       # GitHub Actions secrets are the only place provider keys are edited.
-      # Names listed in deploy/worker/credentials.ts are mirrored onto the
-      # Worker: non-empty values are set, names removed here are removed there.
+      # Sync before activating the new Worker version so live traffic never sees
+      # missing or stale provider credentials; deletions require --allow-delete.
       - name: Sync provider secrets from GitHub to the Worker
         run: node scripts/sync-worker-secrets.mjs
         env:
@@ -56,3 +57,28 @@ jobs:
           ECOWITT_API_KEY: ${{ secrets.ECOWITT_API_KEY }}
           AMBIENT_API_KEY: ${{ secrets.AMBIENT_API_KEY }}
           AMBIENT_APP_KEY: ${{ secrets.AMBIENT_APP_KEY }}
+      - name: Deploy Worker and static assets
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.153.0"
+          packageManager: pnpm
+      - name: Post-deploy synthetic Worker probe
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
+        run: |
+          if [ -z "$STATIONS_API_BASE_URL" ]; then
+            echo "Secret STATIONS_API_BASE_URL is not configured; cannot run post-deploy probe" >&2
+            exit 1
+          fi
+          node scripts/probe-deployed-worker.mjs \
+            --base-url "$STATIONS_API_BASE_URL" \
+            --origin https://www.windy.com \
+            --summary-file /tmp/worker-probe-summary.md
+      - name: Publish Worker probe summary
+        if: always()
+        run: |
+          if [ -f /tmp/worker-probe-summary.md ]; then
+            cat /tmp/worker-probe-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi

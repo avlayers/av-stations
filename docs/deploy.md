@@ -55,10 +55,9 @@ The job uses the GitHub environment `production` (created on first run; add
 protection rules there if you want approvals) and a concurrency group so
 deploys never overlap.
 
-`workers_dev` is off: the Worker proxies keyed vendor APIs with CORS `*`, so it
-has no public URL until it ships behind a custom domain with an allow-listed
-origin, strict query parameters and a rate limit. To smoke test a deploy, set
-`"workers_dev": true` on a branch deploy you control, or use `wrangler dev`.
+The Worker is reachable at `https://stations.<account-subdomain>.workers.dev`
+until a custom domain is attached. The first deploy prints the URL in the
+workflow log; it is also shown in the Cloudflare dashboard under the Worker.
 
 ## Secrets: GitHub is the only place you edit them
 
@@ -154,7 +153,7 @@ from `wrangler.json` and type-checks the Worker; rerun it after changing binding
 1. Prerequisites above are in place; GitHub secrets exist.
 2. `pnpm deploy:catalogue --upload` from a checkout with crawl checkpoints.
 3. Push to `main` and watch the Deploy workflow finish both jobs.
-4. Smoke test on the Worker's URL (see above):
+4. Smoke test on the `workers.dev` URL:
    - `GET /` renders the explorer with styles (`GET /dist/styles.css` is
      `200`; `GET /app.ts` and `GET /styles.css` are `404`).
    - `GET /xct` renders the XCTrack widget (`GET /dist/xct.js` and

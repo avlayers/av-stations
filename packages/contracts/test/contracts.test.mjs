@@ -4,6 +4,7 @@ import {
   CATALOGUE_SCHEMA_VERSION,
   STATION_SCHEMA_VERSION,
   catalogueToGeoJson,
+  catalogueToGeoJsonStream,
   deduplicateCatalogueStations,
   enrichStationsWithLaunches,
   feedToGeoJson,
@@ -219,6 +220,19 @@ test('catalogueToGeoJson and feedToGeoJson emit valid GeoJSON FeatureCollections
     pilotFreshness({ observedAt: '2026-10-26T12:04:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
     'stale',
   );
+  // Future-dated observations beyond MAX_FUTURE_SKEW_MS (120s) must never be classified live/aging
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T12:22:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'live',
+  );
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T12:22:01Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'stale',
+  );
+  assert.equal(
+    pilotFreshness({ observedAt: '2026-10-26T18:20:00Z', servedAt, receivedAtMs: nowMs, nowMs }, { recommendedPollSeconds: 60 }, 'freeflight'),
+    'stale',
+  );
 
   // Distant records (>50km) with the same UID must not inherit wrong country/region from an unverified seed
   const distantMerge = mergeCatalogueStations([
@@ -228,4 +242,27 @@ test('catalogueToGeoJson and feedToGeoJson emit valid GeoJSON FeatureCollections
   assert.equal(distantMerge[0].country, null);
   assert.equal(distantMerge[0].region, null);
   assert.equal(distantMerge[0].timeZone, null);
+});
+
+test('catalogueToGeoJsonStream produces byte-valid FeatureCollection identical to catalogueToGeoJson across batch boundaries', async () => {
+  const generatedAt = '2026-10-26T12:00:00Z';
+  for (const count of [0, 1, 2, 4, 5, 11]) {
+    const stations = Array.from({ length: count }, (_, idx) => ({
+      ...sampleCatalogueStation,
+      uid: `windnerd:st-${idx}`,
+      nativeId: `st-${idx}`,
+      name: `Station "Quoted" #${idx}`,
+      elevationM: idx % 2 === 0 ? 730 + idx : null,
+    }));
+    const expected = catalogueToGeoJson(stations, generatedAt);
+    const stream = catalogueToGeoJsonStream(stations, generatedAt, { batchSize: 4 });
+    const text = await new Response(stream).text();
+    assert.deepEqual(JSON.parse(text), expected);
+    assert.equal(text, JSON.stringify(expected));
+  }
+
+  assert.throws(
+    () => catalogueToGeoJsonStream([], generatedAt, { batchSize: 0 }),
+    RangeError,
+  );
 });

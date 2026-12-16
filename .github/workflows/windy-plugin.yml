@@ -20,34 +20,110 @@ jobs:
     name: Build private plugin
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
-      WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Verify repository and build plugin
-        run: |
-          pnpm verify
-          pnpm build:windy
-      - name: Publish plugin
-        if: inputs.confirm == 'PUBLISH'
+      - name: Verify repository
+        run: pnpm verify
+      - name: Build plugin
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
+        run: pnpm build:windy
+      - name: Package plugin archive (exclude sourcemaps and workspace:* fields)
         working-directory: plugins/windy/dist
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          jq -n \
+            --arg repositoryName "$GITHUB_REPOSITORY" \
+            --arg commitSha "$GITHUB_SHA" \
+            --arg repositoryOwner "$GITHUB_REPOSITORY_OWNER" \
+            '{repositoryName: $repositoryName, commitSha: $commitSha, repositoryOwner: $repositoryOwner}' \
+            > /tmp/plugin-info.json
+          mv plugin.json /tmp/plugin.json
+          jq -s '.[0] * .[1]' /tmp/plugin.json /tmp/plugin-info.json > plugin.json
+          jq '
+            def strip_workspace:
+              if type == "object" then
+                with_entries(select((.value | tostring | startswith("workspace:")) | not))
+              else . end;
+            reduce ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies") as $k (
+              .;
+              if has($k) then
+                .[$k] |= strip_workspace
+                | if (.[$k] | type == "object" and length == 0) then del(.[$k]) else . end
+              else . end
+            )
+          ' package.json > /tmp/package.clean.json
+          mv /tmp/package.clean.json package.json
+          tar --exclude='*.map' -cf ../plugin.tar .
+          if tar -tf ../plugin.tar | grep -E '\.map$' >/dev/null; then
+            echo "Unexpected sourcemap found in plugin.tar" >&2
+            exit 1
+          fi
+          if grep -q '"workspace:' package.json; then
+            echo "Unexpected workspace:* specifier found in packaged package.json" >&2
+            exit 1
+          fi
+      - name: Upload plugin archive artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windy-plugin-archive-${{ github.run_id }}
+          path: plugins/windy/plugin.tar
+          retention-days: 14
+      - name: Report no publish
+        if: inputs.confirm != 'PUBLISH'
+        run: echo "Dry-run artifact built and uploaded; rerun with confirm=PUBLISH to publish."
+
+  publish:
+    name: Publish private plugin
+    needs: build
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+      - name: Download packaged plugin archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windy-plugin-archive-${{ github.run_id }}
+          path: plugins/windy
+      - name: Verify live catalogue endpoint and Windy CORS before publish
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
+        run: |
+          if [ -z "$STATIONS_API_BASE_URL" ]; then
+            echo "Secret STATIONS_API_BASE_URL is not configured" >&2
+            exit 1
+          fi
+          node scripts/probe-deployed-worker.mjs \
+            --base-url "$STATIONS_API_BASE_URL" \
+            --origin https://www.windy.com \
+            --catalogue-only
+      - name: Upload plugin archive to Windy
+        working-directory: plugins/windy
+        env:
+          WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
         run: |
           if [ -z "$WINDY_API_KEY" ]; then
             echo "Secret WINDY_API_KEY is not configured" >&2
             exit 1
           fi
-          echo "{\"repositoryName\": \"${{ github.repository }}\", \"commitSha\": \"${{ github.sha }}\", \"repositoryOwner\": \"${{ github.repository_owner }}\"}" > /tmp/plugin-info.json
-          mv plugin.json /tmp/plugin.json
-          jq -s '.[0] * .[1]' /tmp/plugin.json /tmp/plugin-info.json > plugin.json
-          tar cf ../plugin.tar .
-          curl --fail-with-body --silent --show-error -XPOST 'https://node.windy.com/plugins/v1.0/upload' -H "x-windy-api-key: ${WINDY_API_KEY}" -F "plugin_archive=@../plugin.tar"
-      - name: Report no publish
-        if: inputs.confirm != 'PUBLISH'
-        run: echo "Artifact built but not published; rerun with confirm=PUBLISH to publish."
+          curl --fail-with-body --silent --show-error -XPOST 'https://node.windy.com/plugins/v1.0/upload' \
+            -H "x-windy-api-key: ${WINDY_API_KEY}" \
+            -F "plugin_archive=@plugin.tar"

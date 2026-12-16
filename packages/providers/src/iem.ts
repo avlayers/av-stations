@@ -1,4 +1,5 @@
 import {
+  FEET_TO_METERS,
   KNOTS_TO_MPS,
   fahrenheitToCelsius,
   finiteNumber,
@@ -30,6 +31,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -138,11 +141,14 @@ export function parseIemNetworkGeoJson(text: string, fallbackNetwork?: string): 
     const country = inferRegionCode({ latitude, longitude }, declaredCountry);
     const region =
       typeof props.state === 'string' && props.state.trim() ? props.state.trim() : null;
-    const elevationM = finiteNumber(props.elevation);
-    const tz =
-      typeof props.tzname === 'string' && props.tzname.trim()
-        ? props.tzname.trim()
-        : null;
+    const elevRaw = finiteNumber(props.elevation);
+    const elevationM =
+      elevRaw === null || elevRaw <= -999 || Math.abs(elevRaw) >= 1e6
+        ? null
+        : plausibleElevationM(
+            Math.round(network === 'USCRN' ? elevRaw * FEET_TO_METERS : elevRaw),
+          );
+    const tz = validIanaTimeZone(props.tzname);
     const name =
       typeof props.sname === 'string' && props.sname.trim()
         ? props.sname.trim()
@@ -156,7 +162,7 @@ export function parseIemNetworkGeoJson(text: string, fallbackNetwork?: string): 
       name,
       latitude,
       longitude,
-      elevationM: elevationM !== null ? Math.round(elevationM) : null,
+      elevationM,
       country,
       region,
       timeZone: tz,
@@ -294,6 +300,19 @@ const coverage: Coverage = { kind: 'global' };
 export const iemProvider: StationNetworkProvider = {
   vendor: 'iem',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'iem');
     const batches: CatalogueStation[][] = [seeds];

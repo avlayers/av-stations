@@ -58,7 +58,7 @@ function catalogue(stations) {
       pageUrl: item.pageUrl, capabilities: item.capabilities,
       samplingWindowSeconds: item.samplingWindowSeconds,
       recommendedPollSeconds: item.recommendedPollSeconds,
-      category: 'freeflight', locator: {},
+      category: item.category ?? 'freeflight', locator: {},
     })),
   };
   assert.ok(parseStationCatalogueJson(JSON.stringify(value)), 'fixture must satisfy the real catalogue contract');
@@ -198,11 +198,13 @@ function visibleText(element) {
 
 async function browser({ search = '?lat=40.33&lng=44.73', native, wallTime = NOW, stations = [station()], catalogueStations = stations, response } = {}) {
   let elapsed = 0;
+  let wallOffset = 0;
   let timerId = 0;
   let bridge = native;
   let nextResponse = response ?? (() => feed(stations));
   const timers = new Map();
   const requests = [];
+  const windowListeners = new Map();
   const document = new Element('document');
   document.ownerDocument = document;
   document.createElement = tag => new Element(tag, document);
@@ -225,8 +227,8 @@ async function browser({ search = '?lat=40.33&lng=44.73', native, wallTime = NOW
     TextDecoder, TextEncoder, Request, Response, Headers, console,
     location: { search, href: `https://stations.example/xct${search}`, origin: 'https://stations.example' },
     Date: class extends Date {
-      constructor(...args) { super(...(args.length ? args : [wallTime + elapsed])); }
-      static now() { return wallTime + elapsed; }
+      constructor(...args) { super(...(args.length ? args : [wallTime + elapsed + wallOffset])); }
+      static now() { return wallTime + elapsed + wallOffset; }
     },
     performance: { now: () => elapsed },
     navigator: {
@@ -248,13 +250,15 @@ async function browser({ search = '?lat=40.33&lng=44.73', native, wallTime = NOW
     clearTimeout: id => timers.delete(id),
     setInterval: (callback, delay = 0) => schedule(callback, delay, true),
     clearInterval: id => timers.delete(id),
-    addEventListener() {},
-    fetch: async input => {
+    addEventListener(type, callback) {
+      windowListeners.set(type, [...(windowListeners.get(type) ?? []), callback]);
+    },
+    fetch: async (input, init) => {
       const url = new URL(String(input), 'https://stations.example');
       requests.push(url);
       if (url.pathname.endsWith('/catalogue')) return new Response(JSON.stringify(catalogue(catalogueStations)));
       if (!url.pathname.endsWith('/feed')) throw new Error(`Unexpected URL: ${url}`);
-      const data = await nextResponse(url);
+      const data = await nextResponse(url, init);
       return data instanceof Response ? data : new Response(JSON.stringify(data));
     },
   };
@@ -285,6 +289,15 @@ async function browser({ search = '?lat=40.33&lng=44.73', native, wallTime = NOW
       // Match the post-bootstrap settle so a resume pollFeed can finish.
       await settle();
       await settle();
+    },
+    async dispatchWindowEvent(type) {
+      for (const callback of windowListeners.get(type) ?? []) callback({ type });
+      await settle();
+      await settle();
+    },
+    /** Advance wall clock (Date.now) while pausing performance.now() (Android deep sleep). */
+    sleepWall(ms) {
+      wallOffset += ms;
     },
     async advance(ms) {
       const target = elapsed + ms;
@@ -356,7 +369,8 @@ test('XCTrack accepts bridge quirks and ages only when the raw payload identity 
       const page = await browser({ search: '', native });
       assert.equal(page.tiles().length, 1, 'quirky but in-range native fix is usable');
       for (let step = 1; step <= 4; step += 1) {
-        page.setNative({ ...native, time: typeof native.time === 'number' ? native.time + step : step });
+        const delta = native.time === 43_200 ? step * 10 : step;
+        page.setNative({ ...native, time: typeof native.time === 'number' ? native.time + delta : step });
         await page.advance(10_000);
       }
       assert.equal(page.tiles().length, 1, 'changing raw time renews the fix clock');
@@ -636,4 +650,222 @@ test('XCTrack keeps a slider altitude when a later fix reports a different one',
   await page.locate({ latitude: 40.33, longitude: 44.73, altitude: 800 });
   assert.equal(tile.querySelector('.elevNum').textContent, '\u2212900m', 'the slider keeps this session');
   assert.equal(page.get('alt-readout').textContent, '2000 m');
+});
+
+test('XCTrack frozen missing-time, future-epoch, and epoch (past 1000s) fixes never revive', async t => {
+  const cases = [
+    { name: 'missing-time', native: { isValid: true, lat: 40.33, lon: 44.73, time: null, altGps: 1200 }, initialTiles: 1, checkPastMs: 120_000 },
+    { name: 'future-epoch', native: { isValid: true, lat: 40.33, lon: 44.73, time: NOW + 120_000, altGps: 1200 }, initialTiles: 1, checkPastMs: 120_000 },
+    { name: 'epoch-past-1000s', native: { isValid: true, lat: 40.33, lon: 44.73, time: NOW, altGps: 1200 }, initialTiles: 1, checkPastMs: 1_050_000 },
+    { name: 'initially-stale-epoch-past-1000s', native: { isValid: true, lat: 40.33, lon: 44.73, time: NOW - 120_000, altGps: 1200 }, initialTiles: 0, checkPastMs: 1_050_000 },
+  ];
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      const page = await browser({ search: '', native: scenario.native });
+      assert.equal(page.tiles().length, scenario.initialTiles);
+      await page.advance(40_000);
+      assert.equal(page.tiles().length, 0, 'frozen fix must expire by 40s');
+      assert.match(page.text(), /GPS fix stale/i);
+      const feedsAfterStale = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+      for (let elapsed = 40_000; elapsed < scenario.checkPastMs; elapsed += 10_000) {
+        await page.advance(10_000);
+        assert.equal(page.tiles().length, 0, `frozen ${scenario.name} must not revive at ${elapsed + 10_000}ms`);
+      }
+      assert.equal(
+        page.requests.filter(url => url.pathname.endsWith('/feed')).length,
+        feedsAfterStale,
+        'no revival feed polls while fix remains frozen',
+      );
+    });
+  }
+});
+
+test('XCTrack time-of-day validates across 00:00:00 midnight and never revives when frozen', async () => {
+  const beforeMidnight = Date.parse('2026-10-27T23:59:55Z');
+  const page = await browser({
+    search: '',
+    wallTime: beforeMidnight,
+    native: { isValid: true, lat: 40.33, lon: 44.73, time: 86_395, altGps: 1200 },
+  });
+  assert.equal(page.tiles().length, 1, '23:59:55 time-of-day fix is accepted');
+
+  // Cross midnight to 00:00:05Z with exact midnight timestamp 0 (00:00:00 = 5s old).
+  page.setNative({ isValid: true, lat: 40.33, lon: 44.73, time: 0, altGps: 1200 });
+  await page.advance(10_000);
+  assert.equal(page.tiles().length, 1, 'exact midnight time 0 (00:00:00) is accepted');
+
+  // Leave time: 0 frozen across 40s, 50s, 100s — must expire and never revive.
+  await page.advance(40_000);
+  assert.equal(page.tiles().length, 0, 'frozen midnight fix expires');
+  const feedsAfterStale = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+  for (let i = 0; i < 6; i += 1) {
+    await page.advance(10_000);
+    assert.equal(page.tiles().length, 0, 'frozen midnight fix never revives');
+  }
+  assert.equal(page.requests.filter(url => url.pathname.endsWith('/feed')).length, feedsAfterStale);
+
+  // Stale pre-midnight fix (23:59:50) observed at 00:01:00 (70s old) is rejected immediately.
+  const staleAcrossMidnight = await browser({
+    search: '',
+    wallTime: Date.parse('2026-10-28T00:01:00Z'),
+    native: { isValid: true, lat: 40.33, lon: 44.73, time: 86_390, altGps: 1200 },
+  });
+  assert.equal(staleAcrossMidnight.tiles().length, 0);
+  assert.match(staleAcrossMidnight.text(), /GPS fix stale/i);
+});
+
+test('XCTrack expires fix after simulated Android deep sleep (Date.now advances while performance.now pauses)', async () => {
+  const page = await browser({
+    search: '',
+    native: { isValid: true, lat: 40.33, lon: 44.73, time: null, altGps: 1200 },
+  });
+  assert.equal(page.tiles().length, 1);
+  await page.setVisibility('hidden');
+  // Deep sleep: wall clock advances 5 minutes while monotonic performance.now() stays frozen.
+  page.sleepWall(5 * 60_000);
+  await page.setVisibility('visible');
+  assert.equal(page.tiles().length, 0, 'fix must be stale immediately on wake after deep sleep');
+  assert.match(page.text(), /GPS fix stale/i);
+  await page.advance(20_000);
+  assert.equal(page.tiles().length, 0, 'expired post-sleep fix must never revive');
+});
+
+test('XCTrack wakeup and online reconnect abort hung requests and poll immediately', async () => {
+  const page = await browser({ search: '?lat=40.33&lng=44.73' });
+  assert.equal(page.tiles().length, 1);
+
+  // Hang the 60s poll indefinitely (simulating dead pre-suspend socket).
+  let hungSignals = [];
+  page.setResponse((_url, init) => {
+    hungSignals.push(init?.signal);
+    return new Promise(() => {});
+  });
+  await page.advance(60_000);
+  const feedsBeforeHide = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+  assert.equal(hungSignals.length, 1);
+  assert.equal(hungSignals[0]?.aborted, false);
+
+  // Hide aborts the hung socket; resume immediately starts a fresh poll.
+  await page.setVisibility('hidden');
+  assert.equal(hungSignals[0]?.aborted, true, 'stopPolling aborts in-flight request');
+  page.setResponse(() => feed([station({ name: 'After Wake' })], NOW + 60_000));
+  await page.setVisibility('visible');
+  const feedsAfterWake = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+  assert.ok(feedsAfterWake > feedsBeforeHide, 'wakeup immediately polls without waiting for hung socket');
+  assert.equal(page.tiles()[0].querySelector('.name').textContent, 'After Wake');
+
+  // Now hang a poll again and fire online reconnect.
+  hungSignals = [];
+  page.setResponse((_url, init) => {
+    hungSignals.push(init?.signal);
+    return new Promise(() => {});
+  });
+  await page.advance(60_000);
+  const feedsBeforeOnline = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+  assert.equal(hungSignals.length, 1);
+  assert.equal(hungSignals[0]?.aborted, false);
+
+  page.setResponse(() => feed([station({ name: 'After Online' })], NOW + 120_000));
+  await page.dispatchWindowEvent('online');
+  assert.equal(hungSignals[0]?.aborted, true, 'online reconnect aborts hung request');
+  const feedsAfterOnline = page.requests.filter(url => url.pathname.endsWith('/feed')).length;
+  assert.ok(feedsAfterOnline > feedsBeforeOnline, 'online reconnect immediately polls');
+  assert.equal(page.tiles()[0].querySelector('.name').textContent, 'After Online');
+});
+
+test('XCTrack rejects +6h and +24h future-dated observations instead of rendering them live', async () => {
+  const plus6h = station({
+    id: 'holfuy:6', name: 'Future 6h',
+    reading: { ...station().reading, observedAt: new Date(NOW + 6 * 3600_000).toISOString() },
+  });
+  const plus24h = station({
+    id: 'holfuy:24', name: 'Future 24h',
+    reading: { ...station().reading, observedAt: new Date(NOW + 24 * 3600_000).toISOString() },
+  });
+  const page = await browser({ stations: [plus6h, plus24h] });
+  assert.equal(page.tiles().length, 0, 'bogus future-dated observations must not render as live tiles');
+});
+
+test('XCTrack displays a 1m fresh slot-31 station ahead of 30x89m stale PWS stations', async () => {
+  const staleAt = new Date(NOW - 89 * 60_000).toISOString();
+  const freshAt = new Date(NOW - 60_000).toISOString();
+  const staleStations = Array.from({ length: 30 }, (_, index) => station({
+    id: `custom:${index + 1}`,
+    name: `Stale PWS ${index + 1}`,
+    category: 'pws',
+    latitude: 40.33 + (index + 1) * 0.001,
+    longitude: 44.73,
+    reading: { ...station().reading, observedAt: staleAt },
+  }));
+  const freshStation = station({
+    id: 'holfuy:31',
+    name: 'Live Launch',
+    category: 'freeflight',
+    latitude: 40.33 + 0.04,
+    longitude: 44.73,
+    reading: { ...station().reading, observedAt: freshAt },
+  });
+  const all = [...staleStations, freshStation];
+  const byId = new Map(all.map(item => [item.id, item]));
+  const page = await browser({
+    catalogueStations: all,
+    response: url => {
+      const ids = url.searchParams.get('ids').split(',');
+      return feed(ids.map(id => byId.get(id)).filter(Boolean));
+    },
+  });
+  assert.equal(page.tiles().length, 30);
+  assert.equal(page.tiles()[0].id, 'holfuy:31', 'fresh slot-31 station must be displayed first ahead of stale fallback tiles');
+  assert.equal(page.tiles()[0].classList.contains('stale'), false);
+});
+
+test('XCTrack sanitizes 1e38 elevation sentinels, guards 2D altGps:0, resets altOverrideM on readout tap, and drops stale green-arc docs', async () => {
+  const sentinel = station({ id: 'synoptic:45190', name: 'BCTP1', latitude: 40.331, longitude: 44.73, elevationM: 1.04e38 });
+  const low = station({ id: 'holfuy:1', name: 'Valley', latitude: 40.332, longitude: 44.73, elevationM: 700 });
+  const high = station({ id: 'holfuy:2', name: 'Summit', latitude: 40.333, longitude: 44.73, elevationM: 2100 });
+  const page = await browser({
+    search: '?lat=40.33&lng=44.73&alt=1400',
+    stations: [sentinel, low, high],
+    catalogueStations: [{ ...sentinel, elevationM: null }, low, high],
+  });
+  const sentinelTile = page.tiles().find(tile => tile.id === 'synoptic:45190');
+  const lowTile = page.tiles().find(tile => tile.id === 'holfuy:1');
+  const highTile = page.tiles().find(tile => tile.id === 'holfuy:2');
+  assert.equal(sentinelTile.querySelector('.elevRail'), null, 'out-of-range sentinel elevation is sanitized to null');
+  assert.equal(stylePercent(lowTile.querySelector('.elevBead'), 'bottom'), 0);
+  assert.equal(stylePercent(highTile.querySelector('.elevBead'), 'bottom'), 100, '1e38 sentinel must not collapse other rails to 0%');
+  assert.ok(Number(page.get('alt-slider').max) < 10_000, `altSlider max must stay sane, was ${page.get('alt-slider').max}`);
+
+  // Drag slider to override altitude, then tap #alt-readout to reset back to 1400 m.
+  const slider = page.get('alt-slider');
+  const readout = page.get('alt-readout');
+  slider.value = '2000';
+  slider.dispatchEvent({ type: 'input', isTrusted: true });
+  assert.equal(readout.textContent, '2000 m');
+  assert.equal(readout.classList.contains('is-override'), true);
+  readout.click();
+  assert.equal(readout.textContent, '1400 m', 'tapping #alt-readout clears altOverrideM');
+  assert.equal(readout.classList.contains('is-override'), false);
+
+  // 2D-fix altGps: 0 without vertical lock must not invent a 0 m pilot altitude.
+  const fix2d = await browser({
+    search: '',
+    native: { isValid: true, lat: 40.33, lon: 44.73, time: NOW, altGps: 0 },
+    stations: [high],
+  });
+  assert.equal(fix2d.get('alt-bar').hidden, true, '2D fix with altGps:0 and no vertical lock hides altitude bar');
+  assert.equal(fix2d.tiles()[0].querySelector('.elevYou'), null);
+
+  // Explicit vertical lock with altGps: 0 IS accepted.
+  const fix3dSeaLevel = await browser({
+    search: '',
+    native: { isValid: true, lat: 40.33, lon: 44.73, time: NOW, altGps: 0, hasAltitude: true },
+    stations: [high],
+  });
+  assert.equal(fix3dSeaLevel.get('alt-bar').hidden, false, '3D fix at sea level (altGps:0, hasAltitude:true) shows altitude bar');
+  assert.equal(fix3dSeaLevel.get('alt-readout').textContent, '0 m');
+
+  // Stale green-arc documentation sentence removed from web/xct-use.html.
+  const useHtml = readFileSync(resolve(root, 'web/xct-use.html'), 'utf8');
+  assert.doesNotMatch(useHtml, /green arc on the wind ring/i);
 });

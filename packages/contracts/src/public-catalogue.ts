@@ -10,10 +10,11 @@ import {
  */
 export const LIVE_CATALOGUE_PROFILE = 'live';
 
-/** Public catalogue records contain metadata, never server adapter locators. */
+/** Public catalogue records contain metadata, never server adapter locators or alternate routes. */
 export function toPublicCatalogueStation(station: CatalogueStation): CatalogueStation {
   // Schema parsing also removes unexpected top-level fields supplied by callers.
-  return catalogueStationSchema.parse({ ...station, locator: {} });
+  const { alternateSources: _alternateSources, ...rest } = station;
+  return catalogueStationSchema.parse({ ...rest, locator: {} });
 }
 
 export function toPublicStationCatalogue(

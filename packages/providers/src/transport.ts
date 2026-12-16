@@ -6,6 +6,18 @@ export interface ProviderRateLimit {
   readonly minIntervalMs?: number;
 }
 
+export interface UpstreamUrlOptions {
+  /** Exact lowercase hostnames or leading-dot domain suffixes (e.g. `.conagua.gob.mx`). */
+  readonly allowedHosts?: readonly string[];
+  /** Exact HTTP origins permitted without TLS. Defaults to `LEGACY_HTTP_UPSTREAM_ORIGINS`. */
+  readonly allowHttpOrigins?: readonly string[];
+}
+
+export const LEGACY_HTTP_UPSTREAM_ORIGINS: readonly string[] = [
+  'http://www.findu.com',
+  'http://odp.es.govt.nz',
+];
+
 export interface ProviderFetchOptions extends ProviderRateLimit {
   readonly fetch?: typeof fetch;
   /** Total attempts for GET/HEAD, including the first request. Default: 3. */
@@ -53,9 +65,72 @@ const managedFetches = new WeakSet<typeof fetch>();
 const defaultFetches = new WeakMap<typeof fetch, typeof fetch>();
 const nativeFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const MAX_TIMER_MS = 2_147_483_647;
 /** Waiters blocked behind an in-flight attempt recheck on their own timer. */
 const QUEUE_RECHECK_MS = 10;
+
+function isDisallowedUpstreamHost(hostname: string): boolean {
+  if (!hostname || !hostname.includes('.')) return true;
+  if (hostname.startsWith('[') || hostname.includes(':')) return true;
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$/i.test(hostname)) return true;
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Validates that an upstream URL uses HTTPS (or an explicitly allowlisted legacy
+ * HTTP origin), targets a public hostname rather than an IP literal or local
+ * host, and optionally matches a per-provider host allowlist.
+ */
+export function assertAllowedUpstreamUrl(
+  input: string | URL,
+  options: UpstreamUrlOptions = {},
+): URL {
+  let parsed: URL;
+  try {
+    parsed = input instanceof URL ? new URL(input.href) : new URL(input);
+  } catch {
+    throw new Error('Upstream URL is invalid');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('Upstream URL must not include credentials');
+  }
+  const allowHttpOrigins = options.allowHttpOrigins ?? LEGACY_HTTP_UPSTREAM_ORIGINS;
+  if (parsed.protocol === 'http:') {
+    const allowedHttp = allowHttpOrigins.some(
+      origin => origin.toLowerCase() === parsed.origin.toLowerCase(),
+    );
+    if (!allowedHttp) {
+      throw new Error(`Upstream URL must use HTTPS: ${parsed.origin}`);
+    }
+  } else if (parsed.protocol !== 'https:') {
+    throw new Error(`Upstream URL protocol "${parsed.protocol}" is not allowed`);
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (isDisallowedUpstreamHost(hostname)) {
+    throw new Error(`Upstream host "${hostname}" is not allowed`);
+  }
+  if (options.allowedHosts !== undefined) {
+    const matched = options.allowedHosts.some(pattern => {
+      const normalized = pattern.trim().toLowerCase().replace(/\.+$/, '');
+      if (!normalized) return false;
+      return normalized.startsWith('.') ? hostname.endsWith(normalized) : hostname === normalized;
+    });
+    if (!matched) {
+      throw new Error(`Upstream host "${hostname}" is not in the allowed host list`);
+    }
+  }
+  return parsed;
+}
 
 function numberOption(value: number, name: string, minimum: number, integer = false): number {
   if (!Number.isFinite(value) || value < minimum || (integer && !Number.isSafeInteger(value))) {
@@ -237,9 +312,13 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
   const states = new Map<string, OriginState>();
   const managed: typeof fetch = async (input, init) => {
     const request = input instanceof Request ? input : undefined;
-    const origin = new URL(request?.url ?? String(input)).origin;
+    const parsedUrl = assertAllowedUpstreamUrl(
+      request?.url ?? (input instanceof URL ? input : String(input)),
+    );
+    const origin = parsedUrl.origin;
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
     const replayable = method === 'GET' || method === 'HEAD';
+    const redirect = init?.redirect ?? 'manual';
     const callerSignal = init?.signal === null ? undefined : init?.signal ?? request?.signal;
     callerSignal?.throwIfAborted();
     let state = states.get(origin);
@@ -272,7 +351,7 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
         try {
           response = await abortableFetch(() => fetchImpl(
             request && attempt > 0 ? request.clone() : input,
-            { ...init, signal: attemptSignal },
+            { ...init, redirect, signal: attemptSignal },
           ), attemptSignal);
           if (RETRYABLE_STATUS.has(response.status)) {
             wait = Math.max(backoff, retryAfterMs(response.headers.get('Retry-After')) ?? 0);
@@ -294,7 +373,31 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): typeof 
           ? RETRYABLE_STATUS.has(response.status)
           : failure instanceof TypeError || (failure instanceof Error && ['NetworkError', 'TimeoutError'].includes(failure.name)));
         if (!retry) {
-          if (response) return response;
+          if (response) {
+            if (REDIRECT_STATUS.has(response.status)) {
+              const location = response.headers.get('location');
+              if (location !== null) {
+                let target: URL;
+                try {
+                  target = new URL(location, parsedUrl);
+                } catch {
+                  void response.body?.cancel().catch(() => {});
+                  throw new Error('Upstream redirect target is invalid');
+                }
+                try {
+                  assertAllowedUpstreamUrl(target);
+                } catch (error) {
+                  void response.body?.cancel().catch(() => {});
+                  throw error;
+                }
+                if (target.origin !== origin) {
+                  void response.body?.cancel().catch(() => {});
+                  throw new Error(`Upstream cross-origin redirect to ${target.origin} is not allowed`);
+                }
+              }
+            }
+            return response;
+          }
           throw failure;
         }
         // Release rejected response bodies before the next attempt. Cancellation

@@ -1,18 +1,89 @@
-import { fetchUpstreamText, resolveEnvironment } from './server.ts';
-import type { ServerEnvironment } from '@azohra/meteo.station/server';
+import { unavailableReasonForError } from '@azohra/meteo.core';
+import type { ResolvedEnvironment, ServerEnvironment } from '@azohra/meteo.station/server';
 import type { CatalogueStation } from '@stations/contracts';
-import { resolveSynopticToken } from './cwop.ts';
-import { credentialCacheScope } from './freeflight-observations.ts';
+import { AWC_METAR_URL, awcStationCacheKey } from './awc.ts';
+import {
+  SYNOPTIC_LATEST_URL,
+  classifySynopticResponse,
+  resolveSynopticWithinMinutes,
+  selectSynopticToken,
+  synopticStationCacheKey,
+} from './synoptic.ts';
+import { cacheIdentity, credentialCacheScope } from './freeflight-observations.ts';
 import { isRecord } from './observation-values.ts';
+import { fetchUpstreamText, resolveEnvironment } from './server.ts';
+import type { StationRequestContext } from './station-cache.ts';
 import type { ProviderCredentials } from './types.ts';
 
-/** Warm one vendor group; unrelated provider loads can proceed independently. */
+const BATCH_CACHE_TTL_SECONDS = 60;
+const BATCH_RESPONSE_LIMIT_BYTES = 2 * 1024 * 1024;
+
+export interface BatchSharedFailure {
+  readonly status: number | null;
+  readonly reason: 'upstream_error' | 'rate_limited';
+}
+
+export interface BatchPreloadResult {
+  readonly rowsByNativeId: ReadonlyMap<string, string>;
+  readonly absentIds: ReadonlySet<string>;
+  readonly sharedFailure: BatchSharedFailure | null;
+}
+
+export interface BatchPreloadOptions {
+  readonly context?: StationRequestContext;
+  readonly synopticWithinMinutes?: number;
+}
+
+function normalizeNativeId(nativeId: string): string {
+  return nativeId.trim().toUpperCase();
+}
+
+function classifySharedBatchFailure(error: unknown): BatchSharedFailure | null {
+  if (unavailableReasonForError(error) === 'rate_limited') {
+    return { status: 429, reason: 'rate_limited' };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const statusMatch = /\breturned (\d{3})\b/.exec(message);
+  const status = statusMatch ? Number(statusMatch[1]) : null;
+  if (status === 401 || status === 403) {
+    return { status, reason: 'upstream_error' };
+  }
+  if (status === 429 || /rate limit/i.test(message)) {
+    return { status: 429, reason: 'rate_limited' };
+  }
+  return null;
+}
+
+function persistEntriesAsync(
+  environment: ResolvedEnvironment,
+  entries: readonly (readonly [string, string])[],
+  context?: StationRequestContext,
+): void {
+  if (entries.length === 0) return;
+  const write = Promise.allSettled(
+    entries.map(([key, value]) => environment.cache.put(key, value, BATCH_CACHE_TTL_SECONDS)),
+  );
+  if (context?.waitUntil) {
+    context.waitUntil(write);
+  } else {
+    void write;
+  }
+}
+
+/** Preload one vendor group directly for the active request and persist per-station cache entries asynchronously. */
 export async function prewarmBatchFeedCache(
   stations: readonly CatalogueStation[],
   credentials: ProviderCredentials | undefined,
   rawEnv: ServerEnvironment | undefined,
-): Promise<void> {
-  if (stations.length < 2) return;
+  options?: BatchPreloadOptions,
+): Promise<BatchPreloadResult> {
+  const rowsByNativeId = new Map<string, string>();
+  const absentIds = new Set<string>();
+  let sharedFailure: BatchSharedFailure | null = null;
+
+  if (stations.length < 2) {
+    return { rowsByNativeId, absentIds, sharedFailure };
+  }
   const environment = resolveEnvironment(rawEnv);
 
   const awcStations = stations.filter(s => s.vendor === 'awc');
@@ -22,30 +93,38 @@ export async function prewarmBatchFeedCache(
   if (awcStations.length >= 2) {
     tasks.push(
       (async () => {
+        const uniqueIds = [...new Set(awcStations.map(s => normalizeNativeId(s.nativeId)).filter(Boolean))];
         const missingIds: string[] = [];
-        await Promise.all(awcStations.map(async s => {
-          if (!await environment.cache.get(`awc/metar/${s.nativeId}`)) missingIds.push(s.nativeId);
-        }));
+        await Promise.all(
+          uniqueIds.map(async id => {
+            const cached = await environment.cache.get(awcStationCacheKey(id));
+            if (cached != null) rowsByNativeId.set(id, cached);
+            else missingIds.push(id);
+          }),
+        );
         missingIds.sort();
         if (missingIds.length < 2) return;
         try {
-          const url = new URL('https://aviationweather.gov/api/data/metar');
+          const url = new URL(AWC_METAR_URL);
           url.searchParams.set('ids', missingIds.join(','));
           url.searchParams.set('format', 'json');
           url.searchParams.set('hours', '3');
+          const batchHash = await cacheIdentity(missingIds.join(','));
           const text = await fetchUpstreamText(environment, {
             url,
-            cacheKey: `awc/metar/batch/${missingIds.join(',')}`,
-            cacheTtlSeconds: 60,
+            cacheKey: `awc/metar/batch/${batchHash}`,
+            cacheTtlSeconds: BATCH_CACHE_TTL_SECONDS,
             subject: `AWC batch METAR (${missingIds.length} stations)`,
             timeoutMs: 8_000,
+            limitBytes: BATCH_RESPONSE_LIMIT_BYTES,
           });
-          const parsed: unknown = JSON.parse(text);
+          const parsed: unknown = text.trim() ? JSON.parse(text) : [];
           if (!Array.isArray(parsed)) return;
           const byIcao = new Map<string, unknown[]>();
           for (const row of parsed) {
             if (!isRecord(row) || typeof row.icaoId !== 'string') continue;
-            const id = row.icaoId.trim().toUpperCase();
+            const id = normalizeNativeId(row.icaoId);
+            if (!id) continue;
             let list = byIcao.get(id);
             if (!list) {
               list = [];
@@ -53,59 +132,123 @@ export async function prewarmBatchFeedCache(
             }
             list.push(row);
           }
-          await Promise.all(
-            [...byIcao.entries()].map(([id, rows]) =>
-              environment.cache.put(`awc/metar/${id}`, JSON.stringify(rows), 60),
-            ),
-          );
-        } catch {
-          // Fall back to individual station fetches on error
+          const toPersist: [string, string][] = [];
+          for (const [id, rows] of byIcao.entries()) {
+            const serialized = JSON.stringify(rows);
+            rowsByNativeId.set(id, serialized);
+            toPersist.push([awcStationCacheKey(id), serialized]);
+          }
+          for (const id of missingIds) {
+            if (!rowsByNativeId.has(id)) absentIds.add(id);
+          }
+          persistEntriesAsync(environment, toPersist, options?.context);
+        } catch (error) {
+          const failure = classifySharedBatchFailure(error);
+          if (failure) {
+            sharedFailure = failure;
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: `AWC batch METAR failed (${failure.status ?? failure.reason}); suppressing individual retries`,
+              detail: { vendor: 'awc', status: failure.status, count: missingIds.length },
+            });
+          }
         }
       })(),
     );
   }
 
-  const rawSynopticCred =
-    credentials?.synopticToken?.trim() || credentials?.synopticApiKey?.trim();
-  if (synopticStations.length >= 2 && rawSynopticCred) {
+  const selectedSynoptic = selectSynopticToken(credentials, 'live');
+  if (synopticStations.length >= 2 && selectedSynoptic) {
+    const withinMinutes = resolveSynopticWithinMinutes(options?.synopticWithinMinutes);
     tasks.push(
       (async () => {
+        const missingIds: string[] = [];
         try {
-          const scope = await credentialCacheScope(rawSynopticCred);
-          const missingIds: string[] = [];
-          await Promise.all(synopticStations.map(async s => {
-            if (!await environment.cache.get(`synoptic/latest/${scope}/${s.nativeId}`)) missingIds.push(s.nativeId);
-          }));
+          const token = selectedSynoptic.token;
+          const scope = await credentialCacheScope(token);
+          const uniqueIds = [
+            ...new Set(synopticStations.map(s => normalizeNativeId(s.nativeId)).filter(Boolean)),
+          ];
+          await Promise.all(
+            uniqueIds.map(async id => {
+              const cached = await environment.cache.get(
+                synopticStationCacheKey(scope, withinMinutes, id),
+              );
+              if (cached != null) rowsByNativeId.set(id, cached);
+              else missingIds.push(id);
+            }),
+          );
           missingIds.sort();
           if (missingIds.length < 2) return;
-          const token = await resolveSynopticToken(rawSynopticCred, environment);
-          const url = new URL('https://api.synopticdata.com/v2/stations/latest');
+          const url = new URL(SYNOPTIC_LATEST_URL);
           url.searchParams.set('stid', missingIds.join(','));
+          url.searchParams.set('within', String(withinMinutes));
           url.searchParams.set('units', 'metric');
           url.searchParams.set('token', token);
+          const batchHash = await cacheIdentity(missingIds.join(','));
           const text = await fetchUpstreamText(environment, {
             url,
-            cacheKey: `synoptic/latest/batch/${scope}/${missingIds.join(',')}`,
-            cacheTtlSeconds: 60,
+            cacheKey: `synoptic/latest/batch/${scope}/${withinMinutes}/${batchHash}`,
+            cacheTtlSeconds: BATCH_CACHE_TTL_SECONDS,
             subject: `Synoptic batch latest (${missingIds.length} stations)`,
             timeoutMs: 8_000,
+            limitBytes: BATCH_RESPONSE_LIMIT_BYTES,
           });
+          const classified = classifySynopticResponse(text, 200);
+          if (classified.outcome === 'auth_denied') {
+            sharedFailure = {
+              status: classified.summaryCode ?? 403,
+              reason: 'upstream_error',
+            };
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: 'Synoptic batch latest denied; suppressing individual retries',
+              detail: { vendor: 'synoptic', status: sharedFailure.status, count: missingIds.length },
+            });
+            return;
+          }
+          if (classified.outcome === 'rate_limited') {
+            sharedFailure = { status: 429, reason: 'rate_limited' };
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: 'Synoptic batch latest rate limited; suppressing individual retries',
+              detail: { vendor: 'synoptic', status: 429, count: missingIds.length },
+            });
+            return;
+          }
+          if (classified.outcome === 'upstream_error' || classified.outcome === 'malformed') {
+            return;
+          }
           const parsed: unknown = JSON.parse(text);
           const rows: unknown[] =
             isRecord(parsed) && Array.isArray(parsed.STATION) ? parsed.STATION : [];
-          await Promise.all(
-            rows.map(async (row: unknown) => {
-              if (!isRecord(row) || typeof row.STID !== 'string') return;
-              const stid = row.STID.trim().toUpperCase();
-              await environment.cache.put(
-                `synoptic/latest/${scope}/${stid}`,
-                JSON.stringify({ STATION: [row] }),
-                60,
-              );
-            }),
-          );
-        } catch {
-          // Fall back to individual station fetches on error
+          const toPersist: [string, string][] = [];
+          for (const row of rows) {
+            if (!isRecord(row) || typeof row.STID !== 'string') continue;
+            const stid = normalizeNativeId(row.STID);
+            if (!stid) continue;
+            const serialized = JSON.stringify({ STATION: [row] });
+            rowsByNativeId.set(stid, serialized);
+            toPersist.push([synopticStationCacheKey(scope, withinMinutes, stid), serialized]);
+          }
+          for (const id of missingIds) {
+            if (!rowsByNativeId.has(id)) absentIds.add(id);
+          }
+          persistEntriesAsync(environment, toPersist, options?.context);
+        } catch (error) {
+          const failure = classifySharedBatchFailure(error);
+          if (failure) {
+            sharedFailure = failure;
+            environment.logger({
+              level: 'warn',
+              code: 'upstream_failure',
+              message: `Synoptic batch latest failed (${failure.status ?? failure.reason}); suppressing individual retries`,
+              detail: { vendor: 'synoptic', status: failure.status, count: missingIds.length },
+            });
+          }
         }
       })(),
     );
@@ -114,4 +257,6 @@ export async function prewarmBatchFeedCache(
   if (tasks.length > 0) {
     await Promise.all(tasks);
   }
+
+  return { rowsByNativeId, absentIds, sharedFailure };
 }

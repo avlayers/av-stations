@@ -11,12 +11,14 @@ import {
   catalogueToGeoJson,
   defaultCategoryForVendor,
   defaultPlaceForStation,
+  detectStationRelocations,
   enrichStationsWithLaunches,
   parseCatalogueStation,
   parseStationOverrides,
   serializeCatalogueNdjson,
   toPublicCatalogueStation,
   toPublicStationCatalogue,
+  validIanaTimeZone,
 } from '@stations/contracts';
 import {
   INITIAL_SCOPE_REGIONS,
@@ -38,6 +40,8 @@ import {
   toStationConfigs,
   unwrapAggregatorStation,
 } from '@stations/providers';
+import { annotateTerrain } from './annotate-terrain.mjs';
+import { RUN_STATE_FILE } from './sync-crawl-checkpoints.mjs';
 import { loadDotEnv } from './workspace.mjs';
 
 loadDotEnv();
@@ -95,66 +99,321 @@ function slugify(name) {
     .slice(0, 60);
 }
 
-function loadKnownLaunches() {
+export function loadKnownLaunches({
+  windgramsSitesPath = resolve(repositoryRoot, '../windgrams/forecasts/sites.json'),
+  flyingSitesDir = resolve(repositoryRoot, '../flyingsites/data'),
+  regions = INITIAL_SCOPE_REGIONS,
+  requireSources = false,
+} = {}) {
   const launches = [];
   const seenSlugs = new Set();
 
-  const windgramsSitesPath = resolve(repositoryRoot, '../windgrams/forecasts/sites.json');
   if (existsSync(windgramsSitesPath)) {
+    let parsed;
     try {
-      const parsed = JSON.parse(readFileSync(windgramsSitesPath, 'utf8'));
-      for (const site of parsed.sites ?? []) {
-        if (
-          typeof site.slug === 'string' &&
-          typeof site.name === 'string' &&
-          validPosition(site) &&
-          !seenSlugs.has(site.slug)
-        ) {
-          seenSlugs.add(site.slug);
-          launches.push({
-            slug: site.slug,
-            name: site.name,
-            latitude: site.latitude,
-            longitude: site.longitude,
-          });
-        }
-      }
-    } catch {
-      // Ignore if unreadable
+      parsed = JSON.parse(readFileSync(windgramsSitesPath, 'utf8'));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to parse windgrams launch sites at ${windgramsSitesPath}: ${detail}`);
     }
-  }
-
-  for (const code of ['us', 'ca', 'mx', 'am', 'nz']) {
-    const geoPath = resolve(repositoryRoot, `../flyingsites/data/${code}.geojson.json`);
-    if (!existsSync(geoPath)) continue;
-    try {
-      const geo = JSON.parse(readFileSync(geoPath, 'utf8'));
-      for (const feature of geo.features ?? []) {
-        const coords = feature?.geometry?.coordinates;
-        if (!Array.isArray(coords) || coords.length < 2) continue;
-        const longitude = Number(coords[0]);
-        const latitude = Number(coords[1]);
-        if (!validPosition({ latitude, longitude })) continue;
-        const rawName = String(feature?.properties?.name ?? '').trim() || 'Launch';
-        const idSuffix = feature?.id ?? feature?.properties?.pge_site_id ?? '';
-        let slug = `${code}-${slugify(rawName) || 'launch'}`;
-        if (seenSlugs.has(slug)) {
-          slug = `${slug}-${idSuffix || Math.round(Math.abs(latitude * 100))}`;
-        }
-        seenSlugs.add(slug);
+    if (!parsed || !Array.isArray(parsed.sites)) {
+      throw new Error(`Invalid windgrams launch sites at ${windgramsSitesPath}: expected a "sites" array`);
+    }
+    for (const site of parsed.sites) {
+      if (
+        typeof site?.slug === 'string' &&
+        typeof site?.name === 'string' &&
+        validPosition(site) &&
+        !seenSlugs.has(site.slug)
+      ) {
+        seenSlugs.add(site.slug);
         launches.push({
-          slug,
-          name: rawName,
-          latitude,
-          longitude,
+          slug: site.slug,
+          name: site.name,
+          latitude: site.latitude,
+          longitude: site.longitude,
         });
       }
-    } catch {
-      // Ignore if unreadable
+    }
+  } else if (requireSources) {
+    throw new Error(`Required windgrams launch sites file not found at ${windgramsSitesPath}`);
+  }
+
+  for (const region of regions) {
+    const code = String(region).toLowerCase();
+    const geoPath = resolve(flyingSitesDir, `${code}.geojson.json`);
+    if (!existsSync(geoPath)) {
+      if (requireSources) {
+        throw new Error(`Required flying sites GeoJSON not found at ${geoPath}`);
+      }
+      continue;
+    }
+    let geo;
+    try {
+      geo = JSON.parse(readFileSync(geoPath, 'utf8'));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to parse flying sites GeoJSON at ${geoPath}: ${detail}`);
+    }
+    if (!geo || !Array.isArray(geo.features)) {
+      throw new Error(`Invalid flying sites GeoJSON at ${geoPath}: expected a "features" array`);
+    }
+    for (const feature of geo.features) {
+      const coords = feature?.geometry?.coordinates;
+      if (!Array.isArray(coords) || coords.length < 2) continue;
+      const longitude = Number(coords[0]);
+      const latitude = Number(coords[1]);
+      if (!validPosition({ latitude, longitude })) continue;
+      const rawName = String(feature?.properties?.name ?? '').trim() || 'Launch';
+      const idSuffix = feature?.id ?? feature?.properties?.pge_site_id ?? '';
+      let slug = `${code}-${slugify(rawName) || 'launch'}`;
+      if (seenSlugs.has(slug)) {
+        slug = `${slug}-${idSuffix || Math.round(Math.abs(latitude * 100))}`;
+      }
+      seenSlugs.add(slug);
+      launches.push({
+        slug,
+        name: rawName,
+        latitude,
+        longitude,
+      });
     }
   }
 
   return launches;
+}
+
+export const DEFAULT_VERIFY_SAMPLE_SIZE = 24;
+export { RUN_STATE_FILE };
+
+const ALLOWED_DIAGNOSTIC_OUTCOMES = new Set([
+  'ok',
+  'empty_valid',
+  'auth_denied',
+  'rate_limited',
+  'upstream_error',
+  'malformed',
+]);
+
+function sanitizeDiagnostic(event) {
+  const entry = {
+    level: event?.level === 'error' ? 'error' : 'warn',
+    code: String(event?.code ?? 'upstream_failure'),
+  };
+  const detail = event?.detail;
+  if (detail && typeof detail === 'object') {
+    if (detail.kind === 'entry_skip') {
+      entry.kind = 'entry_skip';
+    }
+    if (typeof detail.outcome === 'string' && ALLOWED_DIAGNOSTIC_OUTCOMES.has(detail.outcome)) {
+      entry.outcome = detail.outcome;
+    }
+    if (detail.httpStatus === null || Number.isInteger(detail.httpStatus)) {
+      entry.httpStatus = detail.httpStatus;
+    }
+    if (detail.summaryCode === null || Number.isInteger(detail.summaryCode)) {
+      entry.summaryCode = detail.summaryCode;
+    }
+    if (typeof detail.endpoint === 'string' && detail.endpoint.startsWith('/')) {
+      entry.endpoint = detail.endpoint;
+    }
+    if (typeof detail.regionBatch === 'string' && detail.regionBatch.length > 0 && detail.regionBatch.length <= 80) {
+      entry.regionBatch = detail.regionBatch;
+    }
+    if (
+      typeof detail.credentialLabel === 'string' &&
+      detail.credentialLabel.length > 0 &&
+      detail.credentialLabel.length <= 64
+    ) {
+      entry.credentialLabel = detail.credentialLabel;
+    }
+  }
+  return entry;
+}
+
+/**
+ * Selects a bounded, deterministic, stratified sample of stations for live
+ * verification: seeds first, then round-robin across `(country, region)` strata.
+ */
+export function selectVerificationSample(
+  stations,
+  { seedIds = new Set(), maxSample = DEFAULT_VERIFY_SAMPLE_SIZE } = {},
+) {
+  if (!Array.isArray(stations) || stations.length === 0 || maxSample <= 0) return [];
+  const sorted = [...stations].sort((a, b) => a.uid.localeCompare(b.uid));
+  if (sorted.length <= maxSample) return sorted;
+
+  const selected = [];
+  const selectedIds = new Set();
+  for (const st of sorted) {
+    if (seedIds.has(st.uid) && selected.length < maxSample) {
+      selected.push(st);
+      selectedIds.add(st.uid);
+    }
+  }
+  if (selected.length >= maxSample) return selected;
+
+  const strata = new Map();
+  for (const st of sorted) {
+    if (selectedIds.has(st.uid)) continue;
+    const key = `${st.country ?? 'unknown'}:${st.region ?? ''}`;
+    let bucket = strata.get(key);
+    if (!bucket) {
+      bucket = [];
+      strata.set(key, bucket);
+    }
+    bucket.push(st);
+  }
+
+  const keys = [...strata.keys()].sort();
+  const cursors = new Map(keys.map(key => [key, 0]));
+  while (selected.length < maxSample) {
+    let progressed = false;
+    for (const key of keys) {
+      if (selected.length >= maxSample) break;
+      const bucket = strata.get(key);
+      const cursor = cursors.get(key);
+      if (cursor < bucket.length) {
+        selected.push(bucket[cursor]);
+        cursors.set(key, cursor + 1);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return selected;
+}
+
+/**
+ * Verifies a stratified sample of discovered stations. Refuses to wipe a vendor
+ * when the verification sample suffers a transient upstream outage.
+ */
+export async function verifyDiscoveredStations(
+  discovered,
+  {
+    seedIds = new Set(),
+    credentials,
+    environment,
+    loadFeed = loadStationFeed,
+    maxSample = DEFAULT_VERIFY_SAMPLE_SIZE,
+  },
+) {
+  const sample = selectVerificationSample(discovered, { seedIds, maxSample });
+  if (sample.length === 0) {
+    return { stations: discovered, verifiedCount: 0, prunedCount: 0, inconclusive: false };
+  }
+  const nowMs = environment.now().getTime();
+  const feed = await loadFeed({
+    stations: toStationConfigs(sample, credentials),
+    environment,
+  });
+  const failedIds = new Set();
+  const staleIds = new Set();
+  const notConfiguredIds = new Set();
+  for (const st of feed.stations) {
+    if (st.status === 'not_configured') {
+      notConfiguredIds.add(st.id);
+    } else if (st.status !== 'ok' || !st.reading) {
+      failedIds.add(st.id);
+    } else if (!isRecentObservation(st.reading.observedAt, nowMs)) {
+      staleIds.add(st.id);
+    }
+  }
+  const verifiableCount = sample.length - notConfiguredIds.size;
+  if (verifiableCount <= 0) {
+    return {
+      stations: discovered,
+      verifiedCount: 0,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: false,
+    };
+  }
+  const inconclusive =
+    failedIds.size === verifiableCount ||
+    (verifiableCount >= 4 && failedIds.size / verifiableCount >= 0.5);
+  if (inconclusive) {
+    return {
+      stations: discovered,
+      verifiedCount: verifiableCount,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: true,
+    };
+  }
+  const deadIds = new Set([...failedIds, ...staleIds]);
+  if (deadIds.size === 0) {
+    return {
+      stations: discovered,
+      verifiedCount: verifiableCount,
+      skippedUnconfigured: notConfiguredIds.size,
+      prunedCount: 0,
+      inconclusive: false,
+    };
+  }
+  return {
+    stations: discovered.filter(station => !deadIds.has(station.uid)),
+    verifiedCount: verifiableCount,
+    skippedUnconfigured: notConfiguredIds.size,
+    prunedCount: deadIds.size,
+    inconclusive: false,
+  };
+}
+
+function readRunState(cacheDir) {
+  const path = resolve(cacheDir, RUN_STATE_FILE);
+  if (!existsSync(path)) return { schemaVersion: 1, failedVendors: {} };
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'));
+    if (parsed && typeof parsed === 'object' && parsed.failedVendors && typeof parsed.failedVendors === 'object') {
+      return { schemaVersion: 1, failedVendors: { ...parsed.failedVendors } };
+    }
+  } catch {
+    // Ignore corrupt run-state; resume will rely on checkpoints.
+  }
+  return { schemaVersion: 1, failedVendors: {} };
+}
+
+function writeRunState(cacheDir, runState, generatedAt) {
+  const path = resolve(cacheDir, RUN_STATE_FILE);
+  if (Object.keys(runState.failedVendors).length === 0) {
+    rmSync(path, { force: true });
+    return;
+  }
+  writeAtomic(
+    path,
+    `${JSON.stringify({ schemaVersion: 1, updatedAt: generatedAt, failedVendors: runState.failedVendors }, null, 2)}\n`,
+    0o600,
+  );
+}
+
+function readValidCheckpoint(checkpointFile, vendor, vendorScope) {
+  if (!existsSync(checkpointFile)) return null;
+  try {
+    const cached = JSON.parse(readFileSync(checkpointFile, 'utf8'));
+    if (
+      cached.vendor === vendor &&
+      JSON.stringify(cached.scope) === JSON.stringify(vendorScope) &&
+      Number.isFinite(Date.parse(cached.generatedAt)) &&
+      Array.isArray(cached.stations) &&
+      cached.status !== 'auth_denied' &&
+      cached.status !== 'partial' &&
+      cached.status !== 'fallback'
+    ) {
+      const parsed = cached.stations.map(parseCatalogueStation);
+      if (parsed.every(Boolean)) {
+        return {
+          stations: parsed,
+          generatedAt: cached.generatedAt,
+          status: cached.status ?? 'ok',
+          ledger: cached.ledger ?? null,
+        };
+      }
+    }
+  } catch {
+    // Invalid or interrupted checkpoints are never trusted.
+  }
+  return null;
 }
 
 /** Runs a crawl; injectable providers/launches keep regression tests entirely offline. */
@@ -193,6 +452,7 @@ export async function crawlCatalogue(options = {}) {
           holfuyApiKey: process.env.HOLFUY_API_KEY,
           wuApiKey: process.env.WU_API_KEY,
           synopticToken: process.env.SYNOPTIC_TOKEN,
+          synopticCrawlToken: process.env.SYNOPTIC_CRAWL_TOKEN,
           synopticApiKey: process.env.SYNOPTIC_API_KEY,
           ambientApiKey: process.env.AMBIENT_API_KEY,
           ambientApplicationKey: process.env.AMBIENT_APP_KEY,
@@ -231,7 +491,14 @@ export async function crawlCatalogue(options = {}) {
           }),
   );
   const coverage = coverageForRegions(regions);
-  const launches = (options.launches ?? loadKnownLaunches()).filter(launch =>
+  const rawLaunches =
+    options.launches ??
+    loadKnownLaunches({
+      ...(options.launchSources ?? {}),
+      regions,
+      requireSources: Boolean(options.requireLaunches),
+    });
+  const launches = rawLaunches.filter(launch =>
     typeof launch.slug === 'string' && launch.slug.length > 0 &&
     typeof launch.name === 'string' && launch.name.length > 0 &&
     validPosition(launch) && coversPoint(coverage, launch));
@@ -241,11 +508,24 @@ export async function crawlCatalogue(options = {}) {
   const vendorCounts = {};
   const vendorRuns = {};
   const artifacts = {};
+  const runState = readRunState(cacheDir);
+  const shouldVerify = !options.offline && options.verify !== false;
+  const loadFeed = options.loadFeed ?? loadStationFeed;
+  const verifySampleSize = options.verifySampleSize ?? DEFAULT_VERIFY_SAMPLE_SIZE;
   let previousArtifacts = [];
+  let previousStations = Array.isArray(options.previousStations) ? options.previousStations : [];
   try {
     previousArtifacts = Object.keys(JSON.parse(readFileSync(resolve(outDir, 'manifest.json'), 'utf8')).artifacts ?? {});
   } catch {
     // A missing or invalid old manifest has no authority over existing files.
+  }
+  if (!options.previousStations && existsSync(resolve(outDir, 'stations.json'))) {
+    try {
+      const priorCatalogue = JSON.parse(readFileSync(resolve(outDir, 'stations.json'), 'utf8'));
+      if (Array.isArray(priorCatalogue?.stations)) previousStations = priorCatalogue.stations;
+    } catch {
+      // Ignore unreadable prior catalogue.
+    }
   }
   const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
   const publish = (path, bytes, detail = {}) => {
@@ -262,79 +542,131 @@ export async function crawlCatalogue(options = {}) {
     // Checkpoints preserve server locators for deduplication and live adapters.
     // They never live in the directory intended for public hosting.
     const checkpointFile = resolve(cacheDir, `${vendor}-${scopeKey}.json`);
+    const priorCheckpoint = readValidCheckpoint(checkpointFile, vendor, vendorScope);
+    const hasPendingFailure = runState.failedVendors[vendor]?.scopeKey === scopeKey;
     let discovered = null;
     let sourceGeneratedAt = generatedAt;
     let status = options.offline ? 'offline' : 'ok';
+    let carriedForward = false;
+    let discoveryLedger = null;
     const diagnostics = [];
-    if (options.resume && existsSync(checkpointFile)) {
-      try {
-        const cached = JSON.parse(readFileSync(checkpointFile, 'utf8'));
-        if (cached.vendor === vendor && JSON.stringify(cached.scope) === JSON.stringify(vendorScope) &&
-            Number.isFinite(Date.parse(cached.generatedAt)) && Array.isArray(cached.stations)) {
-          const parsed = cached.stations.map(parseCatalogueStation);
-          if (parsed.every(Boolean)) {
-            discovered = parsed;
-            sourceGeneratedAt = cached.generatedAt;
-            status = 'resumed';
-          }
-        }
-      } catch {
-        // Invalid or interrupted checkpoints are never trusted.
-      }
+    if (options.resume && priorCheckpoint && !hasPendingFailure) {
+      discovered = priorCheckpoint.stations;
+      sourceGeneratedAt = priorCheckpoint.generatedAt;
+      discoveryLedger = priorCheckpoint.ledger ?? null;
+      status = 'resumed';
     }
     if (discovered === null) {
       const environment = {
         ...baseEnvironment,
         logger(event) {
-          diagnostics.push({ level: event.level, code: event.code });
+          diagnostics.push(sanitizeDiagnostic(event));
           baseEnvironment.logger(event);
         },
       };
       try {
-        discovered = await providers[vendor].discover({ regions, seeds, launches, credentials,
-          includeRemoteDiscovery: !options.offline, environment });
+        discovered = await providers[vendor].discover({
+          regions,
+          seeds,
+          launches,
+          credentials,
+          includeRemoteDiscovery: !options.offline,
+          environment,
+          onDiscoveryLedger(ledger) {
+            discoveryLedger = ledger;
+          },
+        });
         if (!Array.isArray(discovered)) throw new Error('Provider returned a non-array catalogue');
       } catch (error) {
         status = 'fallback';
         log(`[warn] ${vendor} failed: ${error instanceof Error ? error.message : String(error)}`);
         discovered = seeds.filter(station => station.vendor === vendor);
       }
-      const parsed = discovered.map(parseCatalogueStation);
-      if (parsed.some(station => station === null) || diagnostics.length > 0) status = 'partial';
+      const parsed = discovered.map(rawStation => {
+        if (rawStation && typeof rawStation === 'object') {
+          const sanitizedTimeZone = validIanaTimeZone(rawStation.timeZone);
+          if (sanitizedTimeZone !== rawStation.timeZone) {
+            return parseCatalogueStation({ ...rawStation, timeZone: sanitizedTimeZone });
+          }
+        }
+        return parseCatalogueStation(rawStation);
+      });
+      const hasInvalidRows = parsed.some(station => station === null);
+      const hasAuthDenied = diagnostics.some(entry => entry.outcome === 'auth_denied');
+      const hasErrorDiagnostics = diagnostics.some(
+        entry => entry.kind !== 'entry_skip' && entry.outcome !== 'empty_valid',
+      );
+      if (hasAuthDenied) {
+        status = 'auth_denied';
+      } else if (status !== 'fallback' && (hasInvalidRows || hasErrorDiagnostics)) {
+        status = 'partial';
+      }
       discovered = parsed.filter(Boolean);
-      const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && !options.providers && !options.environment;
+      // Holfuy intentionally retains all global free-flight stations (outside the 5
+      // crawl target regions) with validated ISO-3166-1 alpha-2 country codes.
+      const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && options.globalHolfuy !== false;
       if (!isGlobalHolfuy) {
         discovered = filterCatalogueStations(discovered, { regions });
       }
-      if (!options.offline && !options.providers && !options.environment && discovered.length > 0) {
+      if (shouldVerify && status === 'ok' && discovered.length > 0) {
         const seedIds = new Set(seeds.filter(station => station.vendor === vendor).map(station => station.uid));
-        const toVerify = discovered.length <= 40 ? discovered : discovered.filter(station => seedIds.has(station.uid));
-        if (toVerify.length > 0) {
-          const nowMs = baseEnvironment.now().getTime();
-          const feed = await loadStationFeed({
-            stations: toStationConfigs(toVerify, credentials),
-            environment: baseEnvironment,
-          });
-          const deadIds = new Set(
-            feed.stations
-              .filter(st => st.status !== 'ok' || !st.reading || !isRecentObservation(st.reading.observedAt, nowMs))
-              .map(st => st.id),
-          );
-          if (deadIds.size > 0) {
-            discovered = discovered.filter(station => !deadIds.has(station.uid));
-          }
+        const verifyCredentials =
+          vendor === 'synoptic' &&
+          credentials?.synopticCrawlToken?.trim() &&
+          !credentials?.synopticToken?.trim()
+            ? { ...credentials, synopticToken: credentials.synopticCrawlToken.trim() }
+            : credentials;
+        const verification = await verifyDiscoveredStations(discovered, {
+          seedIds,
+          credentials: verifyCredentials,
+          environment: baseEnvironment,
+          loadFeed,
+          maxSample: verifySampleSize,
+        });
+        if (verification.inconclusive) {
+          diagnostics.push({ level: 'warn', code: 'upstream_failure', outcome: 'upstream_error' });
+          status = 'partial';
+        } else {
+          discovered = verification.stations;
         }
       }
-      if (
-        status === 'ok' ||
-        status === 'offline' ||
-        (!options.providers && !options.environment && status === 'partial' && discovered.length > 0)
-      ) {
-        writeAtomic(checkpointFile, `${JSON.stringify({ scope: vendorScope, vendor, generatedAt, stations: discovered })}\n`, 0o600);
+      const fallbackMode = options.offline
+        ? 'seeded-only'
+        : (providers[vendor].manifest?.discoveryMode ?? providers[vendor].discoveryMode ?? 'enumerated');
+      const resolvedLedger = discoveryLedger ?? {
+        discoveryMode: fallbackMode,
+        expectedQueries: fallbackMode === 'seeded-only' || fallbackMode === 'disabled' ? 0 : 1,
+        completedQueries:
+          fallbackMode === 'seeded-only' || fallbackMode === 'disabled' || status === 'fallback'
+            ? 0
+            : 1,
+      };
+      discoveryLedger = resolvedLedger;
+      if (status === 'ok' || status === 'offline') {
+        writeAtomic(
+          checkpointFile,
+          `${JSON.stringify({ scope: vendorScope, vendor, status, generatedAt, ledger: resolvedLedger, stations: discovered })}\n`,
+          0o600,
+        );
+        delete runState.failedVendors[vendor];
+      } else {
+        runState.failedVendors[vendor] = {
+          scopeKey,
+          status,
+          failedAt: generatedAt,
+          diagnostics,
+        };
+        if (priorCheckpoint && options.carryForward && priorCheckpoint.stations.length > 0) {
+          discovered = priorCheckpoint.stations;
+          sourceGeneratedAt = priorCheckpoint.generatedAt;
+          discoveryLedger = priorCheckpoint.ledger ?? discoveryLedger;
+          carriedForward = true;
+        }
       }
     }
     // Re-apply scope even after resume; never infer political boundaries from rectangles.
-    const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && !options.providers && !options.environment;
+    // Holfuy intentionally retains global free-flight stations with ISO-2 country codes.
+    const isGlobalHolfuy = vendor === 'holfuy' && !options.offline && options.globalHolfuy !== false;
     const scoped = isGlobalHolfuy ? discovered : filterCatalogueStations(discovered, { regions });
     const stations = scoped.map(station => {
       const unwrapped = unwrapAggregatorStation(station);
@@ -350,13 +682,34 @@ export async function crawlCatalogue(options = {}) {
     // takes precedence over an aggregator regardless of crawl order.
     vendorBatches.push(scoped);
     vendorCounts[vendor] = stations.length;
-    vendorRuns[vendor] = { status, sourceGeneratedAt, diagnostics };
+    const defaultMode = options.offline
+      ? 'seeded-only'
+      : (providers[vendor].manifest?.discoveryMode ?? providers[vendor].discoveryMode ?? 'enumerated');
+    const finalLedger = discoveryLedger ?? {
+      discoveryMode: defaultMode,
+      expectedQueries: defaultMode === 'seeded-only' || defaultMode === 'disabled' ? 0 : 1,
+      completedQueries:
+        defaultMode === 'seeded-only' || defaultMode === 'disabled' || status === 'fallback'
+          ? 0
+          : 1,
+    };
+    vendorRuns[vendor] = {
+      status,
+      sourceGeneratedAt,
+      discoveryMode: finalLedger.discoveryMode,
+      expectedQueries: finalLedger.expectedQueries,
+      completedQueries: finalLedger.completedQueries,
+      ...(finalLedger.byRegion ? { regions: finalLedger.byRegion } : {}),
+      ...(carriedForward ? { carriedForward: true } : {}),
+      diagnostics,
+    };
     publishJson(`vendors/${vendor}.json`, {
       schemaVersion: CATALOGUE_SCHEMA_VERSION, generatedAt: sourceGeneratedAt, regions,
       vendor, count: stations.length, stations: stations.map(toPublicCatalogueStation),
     }, { stations: stations.length });
-    log(`[${status}] ${vendor}: ${stations.length} stations`);
+    log(`[${status}${carriedForward ? ` -> carried_forward from ${sourceGeneratedAt}` : ''}] ${vendor}: ${stations.length} stations`);
   }
+  writeRunState(cacheDir, runState, generatedAt);
 
   let stations = mergeDiscoveredStations(vendorBatches.flat(), true).map(station => {
     const category = station.category ?? defaultCategoryForVendor(station.vendor);
@@ -367,7 +720,7 @@ export async function crawlCatalogue(options = {}) {
       ...(place !== undefined ? { place } : {}),
     };
   });
-  if (!options.offline && !options.providers && !options.environment) {
+  if (!options.offline) {
     stations = stations.filter(station => station.vendor !== 'nws' || (station.aliases?.length ?? 0) > 0);
   }
   stations = enrichStationsWithLaunches(stations, launches, maxLaunchKm);
@@ -382,11 +735,38 @@ export async function crawlCatalogue(options = {}) {
       onConflict: (uid, keys) => log(`override conflict for ${uid}: ${keys.join(', ')}`),
     });
   }
-  if (existsSync(DEFAULT_LANDFORMS_PATH)) {
-    const saved = JSON.parse(readFileSync(DEFAULT_LANDFORMS_PATH, 'utf8'));
+  const landformsPath =
+    options.landforms === undefined
+      ? DEFAULT_LANDFORMS_PATH
+      : resolve(options.landforms);
+  const relocations =
+    previousStations.length > 0 ? detectStationRelocations(previousStations, stations, 50) : [];
+  if (relocations.length > 0) {
+    log(
+      `[warn] ${relocations.length} station(s) relocated > 50 km since previous catalogue: ` +
+        relocations
+          .slice(0, 10)
+          .map(item => `${item.uid} (${item.distanceKm} km)`)
+          .join(', '),
+    );
+  }
+  let landformSamples = null;
+  if (options.annotateTerrain && !options.offline) {
+    const annotated = await annotateTerrain({
+      stations,
+      outPath: landformsPath,
+      incremental: true,
+      log,
+    });
+    landformSamples = annotated.document.stations;
+  } else if (existsSync(landformsPath)) {
+    const saved = JSON.parse(readFileSync(landformsPath, 'utf8'));
     if (saved?.schemaVersion === 1 && saved.stations) {
-      stations = applyLandforms(stations, saved.stations);
+      landformSamples = saved.stations;
     }
+  }
+  if (landformSamples) {
+    stations = applyLandforms(stations, landformSamples);
   }
   const publicStations = stations.map(toPublicCatalogueStation);
   const document = toPublicStationCatalogue({ schemaVersion: CATALOGUE_SCHEMA_VERSION,
@@ -431,6 +811,7 @@ export async function crawlCatalogue(options = {}) {
     launchCorridorStations: corridorStations.length, launchesIndexed: launches.length,
     countsByRegion: regionCounts, countsByCategory: categoryCounts, countsByPlace: placeCounts,
     countsByVendor: finalVendorCounts,
+    ...(relocations.length > 0 ? { relocatedStations: relocations } : {}),
     rawCrawledByVendor: vendorCounts, vendorRuns, artifacts,
   };
   writeAtomic(resolve(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -453,9 +834,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     regions: { type: 'string', default: INITIAL_SCOPE_REGIONS.join(',') },
     vendors: { type: 'string' }, offline: { type: 'boolean', default: false },
     resume: { type: 'boolean', default: false },
+    'carry-forward': { type: 'boolean', default: false },
+    'require-launches': { type: 'boolean', default: false },
+    'annotate-terrain': { type: 'boolean', default: false },
     maxLaunchKm: { type: 'string', default: '50' }, corridorKm: { type: 'string', default: '25' },
   } });
   await crawlCatalogue({ ...args,
+    carryForward: args['carry-forward'],
+    requireLaunches: args['require-launches'],
+    annotateTerrain: args['annotate-terrain'],
     regions: uniqueSelection(args.regions.toUpperCase(), isRegionCode, 'regions'),
     vendors: args.vendors === undefined ? undefined : uniqueSelection(args.vendors.toLowerCase(), vendor => Object.hasOwn(PROVIDERS, vendor), 'vendors'),
   });

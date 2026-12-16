@@ -1,0 +1,61 @@
+name: Synthetic Worker probe
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: Fail the workflow if any active vendor or priority launch canary is degraded
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-worker
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe deployed Worker
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+      - name: Run synthetic Worker canary probe
+        env:
+          STATIONS_API_BASE_URL: ${{ secrets.STATIONS_API_BASE_URL }}
+        run: |
+          if [ -z "$STATIONS_API_BASE_URL" ]; then
+            echo "Secret STATIONS_API_BASE_URL is not configured" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/worker-probe
+          node scripts/probe-deployed-worker.mjs \
+            --base-url "$STATIONS_API_BASE_URL" \
+            --origin https://www.windy.com \
+            --summary-file /tmp/worker-probe/summary.md \
+            --report-file /tmp/worker-probe/report.json \
+            ${{ inputs.strict == true && '--strict' || '' }}
+      - name: Publish probe summary
+        if: always()
+        run: |
+          if [ -f /tmp/worker-probe/summary.md ]; then
+            cat /tmp/worker-probe/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload probe report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: worker-probe-${{ github.run_id }}
+          path: /tmp/worker-probe
+          retention-days: 14
+          if-no-files-found: ignore

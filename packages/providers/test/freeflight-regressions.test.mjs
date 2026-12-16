@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   INITIAL_SEED_STATIONS,
+  createProviderFetch,
   holfuyProvider,
   loadHolfuyStation,
   loadWindSpionStation,
   loadWindsMobiStation,
   loadWeatherLinkStation,
   memoryCache,
+  normalizeHolfuyCountry,
+  openWindMapProvider,
   parseHolfuyObservation,
+  parseHolfuyStationsList,
+  parseHolfuyWeatherPageHtml,
   parseHolfuyWidgetJson,
   parseRealtimeTxt,
   parseWeatherLinkBulletin,
@@ -18,6 +23,7 @@ import {
   parseWindsMobiList,
   windnerdConfigFromCatalogue,
   windnerdProvider,
+  windsMobiProvider,
 } from '../dist/index.js';
 
 const anchor = 1793037600000;
@@ -46,7 +52,8 @@ test('widget and WeatherLink parsers reject undated data and retain old source t
     '2020-01-01T00:00:00.000Z');
   assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: '2026-02-30T00:00:00Z' })), /timestamp/);
   assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, su: 'unknown' })), /unit/);
-  assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, gust: 10000 })), /wind speed/);
+  assert.throws(() => parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, speed: 10000 })), /wind speed/);
+  assert.equal(parseHolfuyWidgetJson(JSON.stringify({ ...widget, timestamp: anchor, gust: 10000 })).reading.windGustMps, null);
 });
 
 test('Holfuy parses UTC timestamps independently of host timezone', () => {
@@ -66,7 +73,7 @@ test('public Holfuy fallback preserves cached source time and bounds the respons
     if (url.includes('/en/weather/')) return new Response('', { headers: { 'set-cookie': 'session=test; Path=/' } });
     widgetCalls += 1;
     assert.equal(init.headers.Cookie, 'session=test');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     return new Response(JSON.stringify({ speed: 18, timestamp: '2020-01-01T00:00:00Z' }));
   });
   env.now = () => new Date(nowMs);
@@ -88,6 +95,30 @@ test('public Holfuy fallback preserves cached source time and bounds the respons
   });
   const oversized = await loadHolfuyStation({ station: holfuy }, { environment: oversizedEnv });
   assert.equal(oversized.status, 'unavailable');
+
+  // Multiple Set-Cookie headers are forwarded and 3xx redirects fail closed.
+  const multiCookieEnv = environment(async (input, init) => {
+    const url = String(input);
+    if (url.includes('api.holfuy.com')) return new Response('', { status: 403 });
+    if (url.includes('/en/weather/')) {
+      assert.equal(init.redirect, 'manual');
+      const headers = new Headers();
+      headers.append('set-cookie', 'cf_clearance=abc; Path=/; HttpOnly');
+      headers.append('set-cookie', 'PHPSESSID=xyz; Path=/');
+      return new Response('', { headers });
+    }
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.Cookie, 'cf_clearance=abc; PHPSESSID=xyz');
+    return new Response(JSON.stringify({ speed: 18, timestamp: '2020-01-01T00:00:00Z' }));
+  });
+  assert.equal((await loadHolfuyStation({ station: holfuy }, { environment: multiCookieEnv })).status, 'ok');
+
+  const redirectEnv = environment(async input => {
+    const url = String(input);
+    if (url.includes('api.holfuy.com')) return new Response('', { status: 403 });
+    return new Response('', { status: 302, headers: { location: 'https://untrusted.example/' } });
+  });
+  assert.equal((await loadHolfuyStation({ station: holfuy }, { environment: redirectEnv })).status, 'unavailable');
 });
 
 test('authenticated Holfuy cache is never reused across credentials or by public loaders', async () => {
@@ -112,7 +143,7 @@ test('WeatherLink metadata cannot send a server cookie to another origin', async
   let requests = 0;
   const env = environment(async (_input, init) => {
     requests += 1;
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     return new Response(JSON.stringify({ wind: 10, timestamp: anchor }));
   });
   const redirected = { ...station('weatherlink'), locator: { endpointUrl: 'https://untrusted.example/bulletin' } };
@@ -218,4 +249,171 @@ test('WindNerd discovery reads standard split SSE INIT frames and closes streams
   const unconfigured = windnerdConfigFromCatalogue(station('windnerd'));
   assert.equal(unconfigured.vendor, 'custom');
   assert.equal((await unconfigured.load()).reason, 'not_configured');
+});
+
+test('Winds.mobi executes all 66 base regional boxes (including 6 NZ boxes) before subdivisions and reports ledger', async () => {
+  const seenBoxes = [];
+  let denseTriggered = false;
+  let ledger = null;
+  const recentUnix = Math.floor(anchor / 1000) - 60;
+
+  const env = environment(createProviderFetch({
+    minIntervalMs: 0,
+    baseDelayMs: 0,
+    fetch: async input => {
+    const url = new URL(input);
+    if (url.searchParams.has('provider')) {
+      return new Response('[]', { status: 200 });
+    }
+    const north = Number(url.searchParams.get('within-pt1-lat'));
+    const east = Number(url.searchParams.get('within-pt1-lon'));
+    const south = Number(url.searchParams.get('within-pt2-lat'));
+    const west = Number(url.searchParams.get('within-pt2-lon'));
+    seenBoxes.push([west, south, east, north]);
+
+    // Trigger a subdivision on the very first US box to ensure subdivisions never starve NZ.
+    if (!denseTriggered) {
+      denseTriggered = true;
+      const dense = Array.from({ length: 500 }, (_, i) => ({
+        _id: `us-dense-${i}`,
+        name: `US Dense ${i}`,
+        loc: { coordinates: [-122.0, 47.5] },
+        last: { _id: recentUnix, 'w-avg': 10, 'w-max': 14, 'w-dir': 180 },
+      }));
+      return new Response(JSON.stringify(dense), { status: 200 });
+    }
+    // Return an NZ station when an NZ box is queried.
+    if (south < -30 && east > 165) {
+      return new Response(
+        JSON.stringify([
+          {
+            _id: 'nz-queenstown',
+            name: 'Queenstown Ridge',
+            loc: { coordinates: [168.66, -45.03] },
+            last: { _id: recentUnix, 'w-avg': 18, 'w-max': 24, 'w-dir': 270 },
+          },
+        ]),
+        { status: 200 },
+      );
+    }
+    return new Response('[]', { status: 200 });
+  },
+  }));
+
+  const stations = await windsMobiProvider.discover({
+    regions: ['US', 'CA', 'MX', 'AM', 'NZ'],
+    includeRemoteDiscovery: true,
+    environment: env,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+  });
+
+  assert.ok(ledger, 'Winds.mobi must emit a discovery ledger');
+  assert.equal(ledger.discoveryMode, 'enumerated');
+  // All base boxes (US 40 + CA 20 + MX 4 + AM 1 + NZ 6 = 71) + 4 subdivision boxes from the dense US tile
+  assert.equal(ledger.expectedQueries, 75);
+  assert.equal(ledger.completedQueries, 75);
+  assert.equal(ledger.byRegion.US.expectedQueries, 44);
+  assert.equal(ledger.byRegion.CA.expectedQueries, 20);
+  assert.equal(ledger.byRegion.MX.expectedQueries, 4);
+  assert.equal(ledger.byRegion.AM.expectedQueries, 1);
+  assert.equal(ledger.byRegion.NZ.expectedQueries, 6);
+  assert.equal(ledger.byRegion.NZ.completedQueries, 6);
+  assert.equal(seenBoxes.length, 75);
+  assert.ok(stations.some(s => s.uid === 'windsmobi:nz-queenstown'), 'NZ station discovered in base pass');
+});
+
+test('Holfuy retains global free-flight stations with validated ISO-2 country codes', async () => {
+  assert.equal(normalizeHolfuyCountry('CH'), 'CH');
+  assert.equal(normalizeHolfuyCountry('fr'), 'FR');
+  assert.equal(normalizeHolfuyCountry('NZ'), 'NZ');
+  assert.equal(normalizeHolfuyCountry('U1'), 'US');
+  assert.equal(normalizeHolfuyCountry('C1'), 'CA');
+  assert.equal(normalizeHolfuyCountry('UK'), 'GB');
+  assert.equal(normalizeHolfuyCountry('USA'), null);
+  assert.equal(normalizeHolfuyCountry('12'), null);
+
+  const listPayload = JSON.stringify({
+    holfuyStationsList: [
+      { id: 101, name: 'Interlaken', location: { latitude: 46.68, longitude: 7.86, countryCode: 'CH' } },
+      { id: 102, name: 'Annecy', location: { latitude: 45.9, longitude: 6.13, countryCode: 'FR' } },
+      { id: 103, name: 'Coronets', location: { latitude: -44.93, longitude: 168.73, countryCode: 'NZ' } },
+      { id: 104, name: 'Tiger', location: { latitude: 47.5, longitude: -122.0, countryCode: 'U1' } },
+      { id: 105, name: 'Golden', location: { latitude: 51.27, longitude: -116.9, countryCode: 'C1' } },
+      { id: 106, name: 'Sussex', location: { latitude: 50.9, longitude: -0.1, countryCode: 'UK' } },
+    ],
+  });
+  const parsed = parseHolfuyStationsList(listPayload);
+  const byId = new Map(parsed.map(s => [s.nativeId, s]));
+  assert.equal(byId.get('101')?.country, 'CH');
+  assert.equal(byId.get('102')?.country, 'FR');
+  assert.equal(byId.get('103')?.country, 'NZ');
+  assert.equal(byId.get('104')?.country, 'US');
+  assert.equal(byId.get('105')?.country, 'CA');
+  assert.equal(byId.get('106')?.country, 'GB');
+
+  const html = `
+    <span class="ctitle">Fiescheralp</span>
+    <a href="/map/la=46.40&lo=8.12">map</a>
+    <script>var stattr = {"id":777,"country":"CH"};</script>
+    <td>Speed</td><td style="background:#0f0">12</td>
+  `;
+  const pageParsed = parseHolfuyWeatherPageHtml(html, '777');
+  assert.ok(pageParsed);
+  assert.equal(pageParsed.station.country, 'CH');
+
+  const discovered = await holfuyProvider.discover({
+    regions: ['US'],
+    includeRemoteDiscovery: true,
+    environment: environment(async () => new Response(listPayload, { status: 200 })),
+  });
+  assert.equal(discovered.length, 6);
+  assert.equal(discovered.find(s => s.uid === 'holfuy:101')?.country, 'CH');
+  assert.equal(discovered.find(s => s.uid === 'holfuy:102')?.country, 'FR');
+});
+
+test('OpenWindMap archive skips inactive wind_speed_avg:null sensors without logging upstream_failure', async () => {
+  const logs = [];
+  let ledger = null;
+  const archive = JSON.stringify({
+    data: [
+      {
+        id: 618,
+        meta: { name: 'Active Sensor' },
+        location: { latitude: 47.5, longitude: -122.0, altitude: 500 },
+        measurements: { date: new Date(anchor - 60_000).toISOString(), wind_speed_avg: 18, wind_speed_max: 24, wind_heading: 180 },
+      },
+      {
+        id: 619,
+        meta: { name: 'Inactive Sensor' },
+        location: { latitude: 47.6, longitude: -122.1, altitude: 400 },
+        measurements: { date: new Date(anchor - 60_000).toISOString(), wind_speed_avg: null, wind_speed_max: null, wind_heading: null },
+      },
+      {
+        id: 620,
+        meta: { name: 'Never Reported' },
+        location: { latitude: 47.7, longitude: -122.2, altitude: 300 },
+        measurements: { date: null, wind_speed_avg: null },
+      },
+    ],
+  });
+
+  const stations = await openWindMapProvider.discover({
+    regions: ['US'],
+    includeRemoteDiscovery: true,
+    onDiscoveryLedger: report => {
+      ledger = report;
+    },
+    environment: {
+      fetch: async () => new Response(archive, { status: 200 }),
+      cache: memoryCache(),
+      now: () => new Date(anchor),
+      logger: event => logs.push(event),
+    },
+  });
+
+  assert.deepEqual(stations.map(s => s.uid), ['openwindmap:618']);
+  assert.equal(logs.length, 0, 'inactive Pioupiou sensors must not emit upstream_failure diagnostics');
+  assert.deepEqual(ledger, { discoveryMode: 'enumerated', expectedQueries: 1, completedQueries: 1 });
 });

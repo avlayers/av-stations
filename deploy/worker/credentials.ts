@@ -13,12 +13,14 @@ export const PROVIDER_SECRET_FIELDS = {
   TEMPEST_TOKEN: 'tempestToken',
   WU_API_KEY: 'wuApiKey',
   SYNOPTIC_TOKEN: 'synopticToken',
-  SYNOPTIC_API_KEY: 'synopticApiKey',
   ECOWITT_APP_KEY: 'ecowittApplicationKey',
   ECOWITT_API_KEY: 'ecowittApiKey',
   AMBIENT_API_KEY: 'ambientApiKey',
   AMBIENT_APP_KEY: 'ambientApplicationKey',
 } as const satisfies Record<string, keyof ProviderCredentials>;
+
+/** Deprecated secret names that must no longer be mirrored onto the Worker. */
+export const DEPRECATED_WORKER_SECRET_NAMES = ['SYNOPTIC_API_KEY'] as const;
 
 export type ProviderSecretName = keyof typeof PROVIDER_SECRET_FIELDS;
 type ProviderCredentialField = (typeof PROVIDER_SECRET_FIELDS)[ProviderSecretName];

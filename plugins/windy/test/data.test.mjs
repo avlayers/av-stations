@@ -933,30 +933,92 @@ test('suspending a pending catalogue ignores late completion and reloads on resu
   store.destroy();
 });
 
-test('catalogue failure requires explicit retry and background refresh preserves metadata', async () => {
+test('cold-start catalogue failure retries with bounded backoff, recovers on valid JSON, and background refresh preserves metadata', async () => {
   const timer = clock();
   let catalogues = 0;
   let feeds = 0;
   const store = createWindyData({ ...timer, onChange() {}, client: {
-    async loadCatalogueResult() { catalogues++; return catalogues === 2 ? { data: document([station('a')]), error: null } : failure; },
+    async loadCatalogueResult() { catalogues++; return catalogues === 3 ? { data: document([station('a')]), error: null } : failure; },
     async loadFeedResult(query) { feeds++; return feed(query.ids.map(ok)); },
   } });
   store.setViewport(box);
   store.resume();
   await flush();
-  assert.equal(store.getSnapshot().catalogueStatus, 'error');
-  await timer.advance(100_000);
   assert.equal(catalogues, 1);
+  assert.equal(store.getSnapshot().catalogueStatus, 'error');
   assert.equal(feeds, 0);
-  store.refresh();
-  await flush();
-  assert.equal(store.getSnapshot().catalogueStatus, 'ready');
-  assert.equal(feeds, 1);
-  await timer.advance(86_400_000);
+
+  // First cold-start retry fires at 2_000ms and fails again.
+  await timer.advance(1_999);
+  assert.equal(catalogues, 1);
+  await timer.advance(1);
+  assert.equal(catalogues, 2);
+  assert.equal(store.getSnapshot().catalogueStatus, 'error');
+  assert.equal(feeds, 0);
+
+  // Second cold-start retry fires at +4_000ms and succeeds, triggering selection and feed load.
+  await timer.advance(3_999);
+  assert.equal(catalogues, 2);
+  await timer.advance(1);
   assert.equal(catalogues, 3);
+  assert.equal(store.getSnapshot().catalogueStatus, 'ready');
+  assert.equal(store.getSnapshot().catalogueError, null);
+  assert.equal(store.getSnapshot().selectedCount, 1);
+  assert.equal(feeds, 1);
+
+  // Subsequent background refresh failure preserves the loaded catalogue metadata.
+  await timer.advance(86_400_000);
+  assert.equal(catalogues, 4);
   assert.equal(store.getSnapshot().catalogueStatus, 'ready');
   assert.equal(store.getSnapshot().catalogueError.status, 429);
   assert.equal(store.getSnapshot().selectedCount, 1);
+  store.destroy();
+});
+
+test('cold-start catalogue retries stop after 4 attempts and recover on setViewport after backoff expires', async () => {
+  const timer = clock();
+  let catalogues = 0;
+  let feeds = 0;
+  const store = createWindyData({ ...timer, onChange() {}, client: {
+    async loadCatalogueResult() {
+      catalogues++;
+      return catalogues >= 5 ? { data: document([station('a')]), error: null } : { data: null, error: { kind: 'parse', message: 'Unexpected token' } };
+    },
+    async loadFeedResult(query) { feeds++; return feed(query.ids.map(ok)); },
+  } });
+  store.setViewport(box);
+  store.resume();
+  await flush();
+  assert.equal(catalogues, 1);
+
+  // Automatic retries at +2s, +4s, +8s (total 4 automatic attempts).
+  await timer.advance(2_000);
+  assert.equal(catalogues, 2);
+  await timer.advance(4_000);
+  assert.equal(catalogues, 3);
+  await timer.advance(8_000);
+  assert.equal(catalogues, 4);
+  assert.equal(store.getSnapshot().catalogueStatus, 'error');
+
+  // No further automatic retries are scheduled once the 4-attempt budget is exhausted.
+  assert.equal(timer.count(), 0);
+  await timer.advance(15_999);
+  assert.equal(catalogues, 4);
+
+  // Viewport change before backoff deadline (16_000ms) does not retry yet.
+  store.setViewport({ west: -10, south: -10, east: 10, north: 10 });
+  await flush();
+  assert.equal(catalogues, 4);
+
+  // Viewport change once backoff expires triggers retry and recovers cleanly.
+  await timer.advance(1);
+  store.setViewport({ west: -20, south: -20, east: 20, north: 20 });
+  await flush();
+  assert.equal(catalogues, 5);
+  assert.equal(store.getSnapshot().catalogueStatus, 'ready');
+  assert.equal(store.getSnapshot().catalogueError, null);
+  assert.equal(store.getSnapshot().selectedCount, 1);
+  assert.equal(feeds, 1);
   store.destroy();
 });
 

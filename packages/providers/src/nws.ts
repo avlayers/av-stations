@@ -25,6 +25,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -124,11 +126,8 @@ export function parseNwsStationsCollection(text: string, stateHint?: string): Ca
 
     const country = inferRegionCode({ latitude, longitude }, 'US');
     const elevBlock = parseQuantitativeValue(props.elevation);
-    const elevationM = elevBlock ? Math.round(elevBlock.value) : null;
-    const tz =
-      typeof props.timeZone === 'string' && props.timeZone.trim()
-        ? props.timeZone.trim()
-        : null;
+    const elevationM = elevBlock ? plausibleElevationM(Math.round(elevBlock.value)) : null;
+    const tz = validIanaTimeZone(props.timeZone);
     const name =
       typeof props.name === 'string' && props.name.trim()
         ? props.name.trim()
@@ -231,6 +230,19 @@ const coverage: Coverage = { kind: 'global' };
 export const nwsProvider: StationNetworkProvider = {
   vendor: 'nws',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 120,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'nws');
     const batches: CatalogueStation[][] = [seeds];

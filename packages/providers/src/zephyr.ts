@@ -1,5 +1,5 @@
 import { kmhToMps, plausibleWindMps } from '@azohra/meteo.core';
-import { type Reading } from '@azohra/meteo.station';
+import { isCalm, type Reading } from '@azohra/meteo.station';
 import {
   fetchUpstreamText,
   logUpstreamFailure,
@@ -9,6 +9,7 @@ import {
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
   type StationVendor,
 } from '@stations/contracts';
@@ -29,6 +30,8 @@ import {
   finiteNumber,
   isRecentObservation,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   validTemperatureC,
   windDirection,
 } from './observation-values.ts';
@@ -89,7 +92,7 @@ export function parseZephyrStations(text: string, nowMs: number): CatalogueStati
     if (type && Object.hasOwn(ZEPHYR_DIRECT_TYPE_MAP, type)) continue;
     const externalId = typeof row.externalId === 'string' ? row.externalId.trim() : null;
     const externalLink = typeof row.externalLink === 'string' ? row.externalLink.trim() : null;
-    const elevationM = finiteNumber(row.elevation);
+    const elevationM = plausibleElevationM(finiteNumber(row.elevation));
 
     stations.push({
       uid: formatStationUid('zephyr', id),
@@ -134,14 +137,17 @@ export function parseZephyrObservation(text: string): Reading {
   if (!lastUpdate) throw new Error('Zephyr observation missing lastUpdate');
   const avgKmh = finiteNumber(data.currentAverage);
   if (avgKmh === null) throw new Error('Zephyr observation missing currentAverage');
+  const windAvgMps = plausibleWindMps(kmhToMps(avgKmh), 'Zephyr');
   const gustKmh = finiteNumber(data.currentGust);
+  const windGustMps =
+    gustKmh === null || isWindSentinel(gustKmh) ? null : optionalWindMps(kmhToMps(gustKmh));
   const bearing = finiteNumber(data.currentBearing);
   const temperatureC = validTemperatureC(finiteNumber(data.currentTemperature) ?? Number.NaN);
   return {
     observedAt: new Date(lastUpdate).toISOString(),
-    windAvgMps: plausibleWindMps(kmhToMps(avgKmh), 'Zephyr'),
-    windDirectionDeg: bearing === null ? null : windDirection(bearing),
-    windGustMps: gustKmh === null ? null : plausibleWindMps(kmhToMps(gustKmh), 'Zephyr'),
+    windAvgMps,
+    windDirectionDeg: isCalm(windAvgMps) || bearing === null ? null : windDirection(bearing),
+    windGustMps,
     windLullMps: null,
     temperatureC,
     windChillC: null,
@@ -170,6 +176,19 @@ export const loadZephyrStation = defineStationAdapter<ZephyrStationConfig, Zephy
 export const zephyrProvider: StationNetworkProvider = {
   vendor: 'zephyr',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: ZEPHYR_CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'zephyr');
     const batches: CatalogueStation[][] = [seeds];

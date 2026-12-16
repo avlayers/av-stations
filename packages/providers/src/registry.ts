@@ -14,7 +14,9 @@ import {
   enrichStationsWithLaunches,
   formatStationUid,
   mergeCatalogueStations,
+  normalizeBoundaryLongitude,
   parseCatalogueStation,
+  validIanaTimeZone,
   type CatalogueStation,
   type LaunchSite,
   type StationCatalogueDocument,
@@ -41,13 +43,11 @@ import {
   windnerdProvider,
 } from './azohra-vendors.ts';
 import { conaguaProvider } from './conagua.ts';
-import {
-  ambientProvider,
-  cwopProvider,
-  synopticProvider,
-  windyProvider,
-  wundergroundProvider,
-} from './cwop.ts';
+import { ambientProvider } from './ambient.ts';
+import { cwopProvider } from './cwop.ts';
+import { synopticProvider } from './synoptic.ts';
+import { windyProvider } from './windy.ts';
+import { wundergroundProvider } from './wunderground.ts';
 import { ecccProvider } from './eccc.ts';
 import { holfuyProvider } from './holfuy.ts';
 import { iemProvider } from './iem.ts';
@@ -141,31 +141,24 @@ export function toStationConfig(
   station: CatalogueStation,
   credentials?: ProviderCredentials,
 ): StationConfigInput {
-  // Adapters copy `station.name` into the meteo config (including closures), so
-  // the short label must be on the station passed in. The catalogue record is
-  // not mutated.
-  const feedStation =
-    station.shortName && station.shortName !== station.name
-      ? { ...station, name: station.shortName }
-      : station;
-  const provider = providerForVendor(feedStation.vendor);
+  const provider = providerForVendor(station.vendor);
   if (!provider) {
-    const meta = stationMetaFromCatalogue(feedStation, feedStation.vendor);
+    const meta = stationMetaFromCatalogue(station, station.vendor);
     return {
       vendor: 'custom',
-      id: feedStation.uid,
-      name: feedStation.name,
-      latitude: feedStation.latitude,
-      longitude: feedStation.longitude,
-      elevationM: feedStation.elevationM,
-      timeZone: feedStation.timeZone,
-      pageUrl: feedStation.pageUrl,
+      id: station.uid,
+      name: station.name,
+      latitude: station.latitude,
+      longitude: normalizeBoundaryLongitude(station.longitude),
+      elevationM: station.elevationM,
+      timeZone: validIanaTimeZone(station.timeZone),
+      pageUrl: station.pageUrl,
       async load() {
         return unavailableStation(meta, 'not_configured');
       },
     };
   }
-  return provider.toStationConfig(feedStation, credentials);
+  return provider.toStationConfig(station, credentials);
 }
 
 export function toStationConfigs(
@@ -173,6 +166,25 @@ export function toStationConfigs(
   credentials?: ProviderCredentials,
 ): StationConfigInput[] {
   return stations.map(station => toStationConfig(station, credentials));
+}
+
+function targetProviderDefaults(
+  station: CatalogueStation,
+  targetVendor: StationVendor,
+): Pick<CatalogueStation, 'capabilities' | 'samplingWindowSeconds' | 'recommendedPollSeconds'> {
+  const manifest = providerForVendor(targetVendor)?.manifest;
+  if (manifest) {
+    return {
+      capabilities: { ...manifest.defaultCapabilities },
+      samplingWindowSeconds: manifest.samplingWindowSeconds,
+      recommendedPollSeconds: manifest.recommendedPollSeconds,
+    };
+  }
+  return {
+    capabilities: { ...station.capabilities, history: false },
+    samplingWindowSeconds: station.samplingWindowSeconds,
+    recommendedPollSeconds: station.recommendedPollSeconds,
+  };
 }
 
 export function unwrapAggregatorStation(station: CatalogueStation): CatalogueStation {
@@ -193,6 +205,7 @@ export function unwrapAggregatorStation(station: CatalogueStation): CatalogueSta
       uid,
       vendor: mapped.vendor,
       nativeId: normalizedId,
+      ...targetProviderDefaults(station, mapped.vendor),
       aliases: [...new Set([station.uid, ...(station.aliases ?? [])])].filter(alias => alias !== uid),
       locator: { stationId: normalizedId },
     };
@@ -224,6 +237,7 @@ export function unwrapAggregatorStation(station: CatalogueStation): CatalogueSta
     uid,
     vendor: targetVendor,
     nativeId: normalizedId,
+    ...targetProviderDefaults(station, targetVendor),
     ...(targetVendor === 'awc'
       ? { category: 'synoptic' as const, place: 'airport' as const }
       : {}),
@@ -303,7 +317,12 @@ export async function discoverStations(
   const normalizedBatches = results.map(batch =>
     batch
       .map(rawStation => {
-        const validated = parseCatalogueStation(rawStation);
+        const sanitizedTimeZone = validIanaTimeZone(rawStation.timeZone);
+        const candidate =
+          sanitizedTimeZone === rawStation.timeZone
+            ? rawStation
+            : { ...rawStation, timeZone: sanitizedTimeZone };
+        const validated = parseCatalogueStation(candidate);
         if (!validated) {
           environment.logger({ level: 'warn', code: 'config_invalid', message: 'Skipping invalid discovered station' });
           return null;

@@ -31,12 +31,12 @@ test('source links accept only absolute HTTP and HTTPS URLs', () => {
   assert.equal(presentStation(unsafe, metric, 1000).sourceUrl, null);
 });
 
-test('zero is preserved independently of missing wind values', () => {
+test('zero is preserved independently of missing wind values and calm suppresses direction arrow', () => {
   const view = presentStation(entry, metric, 1000);
   assert.equal(view.average, '0 kt');
   assert.equal(view.gust, 'Not reported');
-  assert.equal(view.direction, '0° from');
-  assert.equal(view.rotation, 0);
+  assert.equal(view.direction, 'Calm');
+  assert.equal(view.rotation, null);
   assert.equal(view.temperature, '0 °C');
   assert.equal(view.elevation, '0 m');
   assert.equal(view.source, 'Network');
@@ -52,7 +52,7 @@ test('zero is preserved independently of missing wind values', () => {
 test('south-pointing glyph rotates from reported direction toward wind travel', () => {
   for (const [direction, travel] of [[0, 180], [90, 270], [180, 0], [270, 90]]) {
     assert.equal(windDirectionRotation(direction), direction);
-    const reading = { ...entry.observation.reading, windDirectionDeg: direction };
+    const reading = { ...entry.observation.reading, windAvgMps: 3, windDirectionDeg: direction };
     assert.equal(presentStation({ ...entry, observation: { ...entry.observation, reading } }, metric, 1000).rotation, direction);
     assert.equal((windDirectionRotation(direction) + 180) % 360, travel);
   }
@@ -68,8 +68,12 @@ test('age and pilot freshness advance from server time using monotonic elapsed t
   assert.equal(presentStation(entry, metric, 301_000).age, '5 min ago');
   assert.equal(presentStation(entry, metric, 301_000).freshness, 'aging');
   assert.equal(presentStation(entry, metric, 1_001_000).freshness, 'stale');
-  const future = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T12:10:00Z' } } };
-  assert.equal(presentStation(future, metric, 61_000).age, '1 min ago');
+  const minorFuture = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T12:01:30Z' } } };
+  assert.equal(presentStation(minorFuture, metric, 61_000).age, '1 min ago');
+  assert.equal(presentStation(minorFuture, metric, 61_000).freshness, 'live');
+  const bogusFuture = { ...entry, observation: { ...entry.observation, reading: { ...entry.observation.reading, observedAt: '2026-10-26T18:00:30Z' } } };
+  assert.equal(presentStation(bogusFuture, metric, 61_000).age, 'Unknown age');
+  assert.equal(presentStation(bogusFuture, metric, 61_000).freshness, 'stale');
   const noObservation = { ...entry, status: 'catalogue', observation: null, servedAt: null, receivedAtMs: null };
   const view = presentStation(noObservation, metric, 61_000);
   assert.equal(view.status, 'Not yet loaded');
@@ -102,4 +106,46 @@ test('wind values are converted through the selected metric on each presentation
   const other = { convertNumber: value => value, convertValue: value => `${value} m/s` };
   assert.equal(presentStation(station, other, 1000).average, '3 m/s');
   assert.equal(presentStation(station, other, 1000).gust, '4 m/s');
+});
+
+test('direction rounds with compass label, elevations sanitize, and temp/elevation use Windy metrics', () => {
+  const raw = {
+    ...entry,
+    station: { ...entry.station, elevationM: 1234.6 },
+    observation: {
+      ...entry.observation,
+      elevationM: 1e38,
+      reading: {
+        ...entry.observation.reading,
+        windAvgMps: 5,
+        windDirectionDeg: 214.666666666667,
+        temperatureC: 14.3333333333333,
+      },
+    },
+  };
+  const fallbackView = presentStation(raw, metric, 1000);
+  assert.equal(fallbackView.direction, '215° SW from');
+  assert.equal(fallbackView.temperature, '14.3 °C');
+  assert.equal(fallbackView.elevation, '1235 m');
+
+  const imperial = presentStation(raw, {
+    wind: metric,
+    temp: { convertValue: kelvin => `${Math.round(((kelvin - 273.15) * 9) / 5 + 32)} °F` },
+    elevation: { convertValue: metres => `${Math.round(metres * 3.28084)} ft` },
+  }, 1000);
+  assert.equal(imperial.temperature, '58 °F');
+  assert.equal(imperial.elevation, '4051 ft');
+
+  const wrapDir = {
+    ...raw,
+    station: { ...entry.station, elevationM: -500 },
+    observation: {
+      ...raw.observation,
+      elevationM: 7000,
+      reading: { ...raw.observation.reading, windDirectionDeg: 359.7 },
+    },
+  };
+  const wrappedView = presentStation(wrapDir, metric, 1000);
+  assert.equal(wrappedView.direction, '0° N from');
+  assert.equal(wrappedView.elevation, 'Not reported');
 });

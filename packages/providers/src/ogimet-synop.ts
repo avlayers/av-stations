@@ -135,7 +135,8 @@ export function parseOgimetSynopLine(
   let temperatureC: number | null = null;
   let dewPointC: number | null = null;
   let seaLevelPressureHpa: number | null = null;
-  let windGustMps: number | null = null;
+  let gust10MinMps: number | null = null;
+  let gustPeriodMps: number | null = null;
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
@@ -160,21 +161,29 @@ export function parseOgimetSynopLine(
         seaLevelPressureHpa = pressureHpa(Math.round(hpa * 10) / 10);
       }
     } else if (section === 3) {
-      // 910ff / 911ff / 912ff: gust in the same units as iw. 99 defers to 00fff.
-      const gustMatch = /^91[012](\d{2})$/.exec(token);
-      if (!gustMatch) continue;
-      let gustVal = Number(gustMatch[1]);
-      if (gustVal === 99) {
-        const extendedGust = tokens[index + 1]?.match(/^00(\d{3})$/);
-        if (!extendedGust) continue;
-        gustVal = Number(extendedGust[1]);
+      // WMO Code Table 3778: 910ff = 10-min peak gust, 911ff = synoptic-period peak gust,
+      // 912ff = highest 10-min mean wind (not a gust). 99 defers to the following 00fff group.
+      const windGroupMatch = /^91([012])(\d{2})$/.exec(token);
+      if (!windGroupMatch) continue;
+      const code = windGroupMatch[1];
+      let val = Number(windGroupMatch[2]);
+      if (val === 99) {
+        const extended = tokens[index + 1]?.match(/^00(\d{3})$/);
+        if (!extended) continue;
+        val = Number(extended[1]);
         index += 1;
       }
-      const gustMps = isKnots ? gustVal * KNOTS_TO_MPS : gustVal;
-      const checked = optionalWindMps(gustMps);
-      windGustMps = checked === null ? null : plausibleWindMps(checked, 'WMO SYNOP');
+      if (code === '2') continue;
+      const gustMps = optionalWindMps(isKnots ? val * KNOTS_TO_MPS : val);
+      if (gustMps === null) continue;
+      if (code === '0') {
+        gust10MinMps = gust10MinMps === null ? gustMps : Math.max(gust10MinMps, gustMps);
+      } else {
+        gustPeriodMps = gustPeriodMps === null ? gustMps : Math.max(gustPeriodMps, gustMps);
+      }
     }
   }
+  const windGustMps = gust10MinMps ?? gustPeriodMps;
 
   const relativeHumidityPercent = relativeHumidityFromDewPoint(temperatureC, dewPointC);
   const hasConditions =
@@ -320,6 +329,29 @@ export function createOgimetSynopProvider(
   return {
     vendor: options.vendor,
     coverage,
+    manifest: {
+      discoveryMode: 'enumerated',
+      secretEnvVars: [],
+      requiredLocatorKeys: [],
+      defaultCapabilities: {
+        gustLull: true,
+        temperature: true,
+        conditions: true,
+        history: true,
+      },
+      samplingWindowSeconds: 600,
+      recommendedPollSeconds: cacheTtlSeconds,
+    },
+    defaults: {
+      capabilities: {
+        gustLull: true,
+        temperature: true,
+        conditions: true,
+        history: true,
+      },
+      samplingWindowSeconds: 600,
+      recommendedPollSeconds: cacheTtlSeconds,
+    },
     async discover(discoverOptions: DiscoverOptions = {}): Promise<CatalogueStation[]> {
       const seeds = (discoverOptions.seeds ?? []).filter(
         station => station.vendor === options.vendor,

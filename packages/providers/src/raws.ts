@@ -30,6 +30,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -124,12 +125,13 @@ export function parseRawsFeature(raw: unknown): RawsParsedFeature | null {
   const region = typeof stateRaw === 'string' && stateRaw.trim() ? stateRaw.trim() : null;
   const elevFeet = finiteNumber(pickField(attrs, ['Elevation', 'ELEVATION', 'Elev', 'ELEV']));
   const elevMetersDirect = finiteNumber(pickField(attrs, ['ElevationM', 'ELEV_M']));
-  const elevationM =
+  const elevationM = plausibleElevationM(
     elevMetersDirect !== null
       ? Math.round(elevMetersDirect)
-      : elevFeet !== null
+      : elevFeet !== null && elevFeet > -999 && Math.abs(elevFeet) < 1e6
         ? Math.round(elevFeet * FEET_TO_METERS)
-        : null;
+        : null,
+  );
 
   const rawName = pickField(attrs, ['StationName', 'STANAME', 'Name', 'NAME', 'SiteName']);
   const name =
@@ -299,6 +301,19 @@ const coverage: Coverage = { kind: 'global' };
 export const rawsProvider: StationNetworkProvider = {
   vendor: 'raws',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'raws');
     const batches: CatalogueStation[][] = [seeds];

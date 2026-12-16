@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   catalogueKeys,
+  catalogueManifestKey,
   createHydratedCatalogueLoader,
+  createRevisionedCatalogue,
   getPublicCatalogueObject,
+  revisionCatalogueKeys,
 } from '../catalogue.ts';
 import { PROVIDER_SECRET_NAMES, credentialsFromEnv } from '../credentials.ts';
 
@@ -30,12 +33,15 @@ function fakeStore(initial) {
   return store;
 }
 
-test('catalogueKeys derives the four object keys from the configured prefix', () => {
+test('catalogueKeys derives the seven object keys from the configured prefix', () => {
   assert.deepEqual(catalogueKeys('catalogue/stations'), {
     hydrated: 'catalogue/stations.hydrated.json',
     json: 'catalogue/stations.public.json',
     geojson: 'catalogue/stations.public.geojson',
     live: 'catalogue/stations.live.json.gz',
+    liveGeojson: 'catalogue/stations.live.geojson.gz',
+    mapDirectory: 'catalogue/stations.map-directory.bin.gz',
+    mapDirectoryAll: 'catalogue/stations.map-directory-all.bin.gz',
   });
 });
 
@@ -174,8 +180,109 @@ test('getPublicCatalogueObject forwards If-None-Match and reports matches as a n
   assert.equal(await getPublicCatalogueObject(store, 'absent', null), null);
 });
 
+test('a timed-out catalogue load resolving late never overwrites a newer loaded revision', async () => {
+  let nowMs = 0;
+  let releaseSlowV2 = () => {};
+  let getAttempt = 0;
+  const store = fakeStore({ hydrated: { etag: '"v1"', text: JSON.stringify(DOCUMENT) } });
+  const baseGet = store.get.bind(store);
+  store.get = async (...args) => {
+    getAttempt += 1;
+    if (getAttempt === 2) {
+      const v2Text = JSON.stringify({ ...DOCUMENT, generatedAt: '2026-10-28T00:00:00.000Z' });
+      await new Promise(resolve => { releaseSlowV2 = resolve; });
+      return { httpEtag: '"v2"', size: v2Text.length, body: new Blob([v2Text]).stream(), text: async () => v2Text };
+    }
+    return baseGet(...args);
+  };
+  const load = createHydratedCatalogueLoader({
+    store, key: 'hydrated', revalidateMs: 1_000, timeoutMs: 15, now: () => nowMs,
+  });
+
+  // Initial load gets v1.
+  assert.equal((await load()).generatedAt, '2026-10-27T00:00:00.000Z');
+
+  // Revalidation attempt 2 starts slow v2 and times out; caller still receives v1.
+  store.objects.set('hydrated', { etag: '"v2"', text: JSON.stringify({ ...DOCUMENT, generatedAt: '2026-10-28T00:00:00.000Z' }) });
+  nowMs = 1_000;
+  assert.equal((await load()).generatedAt, '2026-10-27T00:00:00.000Z');
+
+  // Revalidation attempt 3 loads newer v3 quickly.
+  store.objects.set('hydrated', { etag: '"v3"', text: JSON.stringify({ ...DOCUMENT, generatedAt: '2026-10-29T00:00:00.000Z' }) });
+  const v3 = await load();
+  assert.equal(v3.generatedAt, '2026-10-29T00:00:00.000Z');
+
+  // Late v2 resolves after v3 is already active — must NOT roll state backward.
+  releaseSlowV2();
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal((await load()).generatedAt, '2026-10-29T00:00:00.000Z');
+});
+
+test('createRevisionedCatalogue follows manifest switches and falls back to legacy keys when manifest is absent', async () => {
+  let nowMs = 0;
+  const legacy = catalogueKeys('catalogue/stations');
+  const manifestKey = catalogueManifestKey('catalogue/stations');
+  const rev1 = revisionCatalogueKeys('catalogue/stations', 'rev-1');
+  const rev2 = revisionCatalogueKeys('catalogue/stations', 'rev-2');
+
+  // Legacy fallback when no manifest exists yet.
+  const legacyStore = fakeStore({
+    [legacy.hydrated]: { etag: '"leg-h"', text: JSON.stringify(DOCUMENT) },
+    [legacy.json]: { etag: '"leg-j"', text: '{"rev":"legacy"}' },
+  });
+  const legacyCat = createRevisionedCatalogue({ store: legacyStore, prefix: 'catalogue/stations', revalidateMs: 1_000, now: () => nowMs });
+  assert.equal((await legacyCat.loadHydrated()).generatedAt, DOCUMENT.generatedAt);
+  const legPub = await legacyCat.getPublicObject('json', null);
+  assert.equal(await new Response(legPub.body).text(), '{"rev":"legacy"}');
+
+  // Revisioned store with atomic manifest pointer.
+  const store = fakeStore({
+    [rev1.hydrated]: { etag: '"r1-h"', text: JSON.stringify({ ...DOCUMENT, generatedAt: '2026-10-27T00:00:00.000Z' }) },
+    [rev1.json]: { etag: '"r1-j"', text: '{"rev":1}' },
+    [rev1.geojson]: { etag: '"r1-g"', text: '{"type":"FeatureCollection","rev":1}' },
+    [rev1.live]: { etag: '"r1-l"', text: 'gz-1' },
+    [manifestKey]: {
+      etag: '"m1"',
+      text: JSON.stringify({
+        schemaVersion: 1,
+        revisionId: 'rev-1',
+        generatedAt: '2026-10-27T00:00:00.000Z',
+        publishedAt: '2026-10-27T00:05:00.000Z',
+        keys: rev1,
+        previous: null,
+      }),
+    },
+  });
+  const cat = createRevisionedCatalogue({ store, prefix: 'catalogue/stations', revalidateMs: 1_000, now: () => nowMs });
+  assert.equal((await cat.loadHydrated()).generatedAt, '2026-10-27T00:00:00.000Z');
+  assert.equal(await new Response((await cat.getPublicObject('json', null)).body).text(), '{"rev":1}');
+
+  // Stage rev-2 objects without switching manifest -> Worker still serves rev-1.
+  store.objects.set(rev2.hydrated, { etag: '"r2-h"', text: JSON.stringify({ ...DOCUMENT, generatedAt: '2026-10-28T00:00:00.000Z' }) });
+  store.objects.set(rev2.json, { etag: '"r2-j"', text: '{"rev":2}' });
+  nowMs = 2_000;
+  assert.equal((await cat.loadHydrated()).generatedAt, '2026-10-27T00:00:00.000Z');
+  assert.equal(await new Response((await cat.getPublicObject('json', null)).body).text(), '{"rev":1}');
+
+  // Switch manifest atomically -> Worker switches both hydrated and public objects to rev-2.
+  store.objects.set(manifestKey, {
+    etag: '"m2"',
+    text: JSON.stringify({
+      schemaVersion: 1,
+      revisionId: 'rev-2',
+      generatedAt: '2026-10-28T00:00:00.000Z',
+      publishedAt: '2026-10-28T00:05:00.000Z',
+      keys: rev2,
+      previous: { revisionId: 'rev-1', generatedAt: '2026-10-27T00:00:00.000Z', keys: rev1 },
+    }),
+  });
+  nowMs = 4_000;
+  assert.equal((await cat.loadHydrated()).generatedAt, '2026-10-28T00:00:00.000Z');
+  assert.equal(await new Response((await cat.getPublicObject('json', null)).body).text(), '{"rev":2}');
+});
+
 test('credentialsFromEnv maps every secret name, trims values and ignores blanks', () => {
-  assert.equal(PROVIDER_SECRET_NAMES.length, 9);
+  assert.equal(PROVIDER_SECRET_NAMES.length, 8);
   assert.deepEqual(credentialsFromEnv({}), {});
   assert.deepEqual(
     credentialsFromEnv({
@@ -183,7 +290,7 @@ test('credentialsFromEnv maps every secret name, trims values and ignores blanks
       TEMPEST_TOKEN: 'tempest',
       WU_API_KEY: '',
       SYNOPTIC_TOKEN: 'syn-token',
-      SYNOPTIC_API_KEY: 'syn-key',
+      SYNOPTIC_API_KEY: 'deprecated-ignored',
       ECOWITT_APP_KEY: 'eco-app',
       ECOWITT_API_KEY: 'eco-api',
       AMBIENT_API_KEY: 'amb-api',
@@ -194,7 +301,6 @@ test('credentialsFromEnv maps every secret name, trims values and ignores blanks
       holfuyApiKey: 'holfuy',
       tempestToken: 'tempest',
       synopticToken: 'syn-token',
-      synopticApiKey: 'syn-key',
       ecowittApplicationKey: 'eco-app',
       ecowittApiKey: 'eco-api',
       ambientApiKey: 'amb-api',

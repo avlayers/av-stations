@@ -6,7 +6,6 @@ import {
   type Reading,
 } from '@azohra/meteo.station';
 import {
-  logUpstreamFailure,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
@@ -18,6 +17,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -35,6 +35,9 @@ import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 import {
   isRecentObservation,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
+  pressureHpa,
   strictNumber as finiteNumber,
   windDirection,
 } from './observation-values.ts';
@@ -79,9 +82,9 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
     typeof meta.name === 'string' && meta.name.trim().length > 0
       ? meta.name.trim()
       : `OpenWindMap ${nativeId}`;
-  const elevationM = finiteNumber(location.altitude);
-  const pressureHpa = finiteNumber(measurements.pressure);
-  const hasPressure = pressureHpa !== null && pressureHpa >= 300 && pressureHpa <= 1100;
+  const elevationM = plausibleElevationM(finiteNumber(location.altitude));
+  const seaLevelPressureHpa = pressureHpa(finiteNumber(measurements.pressure));
+  const hasPressure = seaLevelPressureHpa !== null;
 
   const station: CatalogueStation = {
     uid: formatStationUid('openwindmap', nativeId),
@@ -123,7 +126,7 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
   const conditions: AirConditions | null = hasPressure
     ? {
         ...emptyConditions(),
-        seaLevelPressureHpa: pressureHpa,
+        seaLevelPressureHpa,
       }
     : null;
 
@@ -132,14 +135,24 @@ export function parseOpenWindMapEntry(raw: unknown): OpenWindMapParsedStation | 
     windAvgMps,
     windDirectionDeg:
       isCalm(windAvgMps) ? null : windDirection(headingDeg),
-    windGustMps: maxKmh === null ? null : plausibleWindMps(kmhToMps(maxKmh), 'OpenWindMap'),
-    windLullMps: minKmh === null ? null : plausibleWindMps(kmhToMps(minKmh), 'OpenWindMap'),
+    windGustMps:
+      maxKmh === null || isWindSentinel(maxKmh) ? null : optionalWindMps(kmhToMps(maxKmh)),
+    windLullMps:
+      minKmh === null || isWindSentinel(minKmh) ? null : optionalWindMps(kmhToMps(minKmh)),
     temperatureC: null,
     windChillC: null,
     conditions,
   };
 
   return { station, reading };
+}
+
+function isInactiveOpenWindMapEntry(raw: unknown): boolean {
+  if (!isRecord(raw) || !isRecord(raw.measurements)) return false;
+  return (
+    raw.measurements.wind_speed_avg === null ||
+    raw.measurements.date === null
+  );
 }
 
 export function parseOpenWindMapArchive(
@@ -152,6 +165,9 @@ export function parseOpenWindMapArchive(
   }
   const results: OpenWindMapParsedStation[] = [];
   for (const [index, item] of root.data.entries()) {
+    if (isInactiveOpenWindMapEntry(item)) {
+      continue;
+    }
     let parsed: OpenWindMapParsedStation | null;
     try {
       parsed = parseOpenWindMapEntry(item);
@@ -206,25 +222,75 @@ const coverage: Coverage = { kind: 'global' };
 export const openWindMapProvider: StationNetworkProvider = {
   vendor: 'openwindmap',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 240,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: false,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 240,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  discoveryMode: 'enumerated',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'openwindmap');
     const batches: CatalogueStation[][] = [seeds];
     if (options.includeRemoteDiscovery !== false) {
       const environment = resolveEnvironment(options.environment);
-      const text = await fetchUpstreamText(environment, {
-        url: OPENWINDMAP_ARCHIVE_URL,
-        cacheKey: 'openwindmap/archive/all',
-        cacheTtlSeconds: 300,
-        subject: 'OpenWindMap station archive',
-        limitBytes: 4 * 1024 * 1024,
+      let completedQueries = 0;
+      try {
+        const text = await fetchUpstreamText(environment, {
+          url: OPENWINDMAP_ARCHIVE_URL,
+          cacheKey: 'openwindmap/archive/all',
+          cacheTtlSeconds: 300,
+          subject: 'OpenWindMap station archive',
+          timeoutMs: 20_000,
+          limitBytes: 4 * 1024 * 1024,
+        });
+        completedQueries = 1;
+        const nowMs = environment.now().getTime();
+        const discovered = parseOpenWindMapArchive(text, (error, index) => {
+          environment.logger({
+            level: 'warn',
+            code: 'upstream_failure',
+            message: 'Skipped invalid OpenWindMap discovery entry',
+            detail: {
+              index,
+              kind: 'entry_skip',
+              error: error instanceof Error ? error.message : String(error),
+            },
+          });
+        })
+          .filter(entry => isRecentObservation(entry.reading.observedAt, nowMs))
+          .map(entry => entry.station);
+        batches.push(discovered);
+      } finally {
+        options.onDiscoveryLedger?.({
+          discoveryMode: 'enumerated',
+          expectedQueries: 1,
+          completedQueries,
+        });
+      }
+    } else {
+      options.onDiscoveryLedger?.({
+        discoveryMode: 'seeded-only',
+        expectedQueries: 0,
+        completedQueries: 0,
       });
-      const nowMs = environment.now().getTime();
-      const discovered = parseOpenWindMapArchive(text, (error, index) => {
-        logUpstreamFailure(environment, 'Skipped invalid OpenWindMap discovery entry', error, { index });
-      })
-        .filter(entry => isRecentObservation(entry.reading.observedAt, nowMs))
-        .map(entry => entry.station);
-      batches.push(discovered);
     }
     return filterCatalogueStations(mergeCatalogueStations(batches), {
       ...options,

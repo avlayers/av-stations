@@ -17,6 +17,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -37,6 +39,8 @@ import {
   MAX_OBSERVATION_AGE_SECONDS,
   finiteNumber,
   isRecord,
+  isWindSentinel,
+  optionalWindMps,
   windDirection,
 } from './observation-values.ts';
 import { countryHintFromTimeZoneOrName } from './region-hints.ts';
@@ -93,9 +97,9 @@ export function parseWindGuruCurrent(text: string, expectedStationId?: string): 
     windAvgMps,
     windDirectionDeg: isCalm(windAvgMps) ? null : windDirection(dirDeg),
     windGustMps:
-      maxKt === null || maxKt < 0 ? null : plausibleWindMps(maxKt * KNOTS_TO_MPS, 'WindGuru'),
+      maxKt === null || isWindSentinel(maxKt) ? null : optionalWindMps(maxKt * KNOTS_TO_MPS),
     windLullMps:
-      minKt === null || minKt < 0 ? null : plausibleWindMps(minKt * KNOTS_TO_MPS, 'WindGuru'),
+      minKt === null || isWindSentinel(minKt) ? null : optionalWindMps(minKt * KNOTS_TO_MPS),
     temperatureC,
     windChillC: null,
     conditions,
@@ -115,7 +119,9 @@ export const loadWindGuruStation = defineStationAdapter<
     const text = await fetchUpstreamText(environment, {
       url,
       headers: {
+        Accept: 'application/json, text/plain, */*',
         Referer: `https://www.windguru.cz/station/${encodeURIComponent(station.nativeId)}`,
+        'X-Requested-With': 'XMLHttpRequest',
       },
       cacheKey: `windguru/current/${station.nativeId}`,
       cacheTtlSeconds: CACHE_TTL_SECONDS,
@@ -154,11 +160,8 @@ export function parseWindGuruStationsList(text: string): CatalogueStation[] {
     }
 
     const alt = finiteNumber(row.alt ?? row.elevation);
-    const elevationM = alt !== null ? Math.round(alt) : null;
-    const tz =
-      typeof row.timezone === 'string' && row.timezone.trim()
-        ? row.timezone.trim()
-        : null;
+    const elevationM = alt !== null ? plausibleElevationM(Math.round(alt)) : null;
+    const tz = validIanaTimeZone(row.timezone);
     const spot = typeof row.spotname === 'string' ? row.spotname.trim() : '';
     const rawName = typeof row.name === 'string' ? row.name.trim() : '';
     const name =
@@ -205,6 +208,29 @@ const coverage: Coverage = { kind: 'global' };
 export const windGuruProvider: StationNetworkProvider = {
   vendor: 'windguru',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windguru');
     const batches: CatalogueStation[][] = [seeds];

@@ -6,7 +6,10 @@ import type {
   StationsRequestOptions,
 } from '@stations/client';
 import {
+  LIVE_CATALOGUE_PROFILE,
+  MAX_FUTURE_SKEW_MS,
   defaultCategoryForVendor,
+  pilotFreshness,
   type Landform,
   type Station,
   type StationCategory,
@@ -18,6 +21,7 @@ const CANDIDATE_LIMIT = 90;
 
 export interface NearbyWindObservation {
   readonly station: Extract<Station, { status: 'ok' }>;
+  readonly shortName: string | null;
   readonly category: StationCategory;
   /** Vendor defaults apply only when the catalogue does not declare a category. */
   readonly categorySource: 'catalogue' | 'vendor-default';
@@ -54,7 +58,7 @@ export function observationAgeMs(
   nowMs = performance.now(),
 ): number {
   const serverAgeMs = Date.parse(observation.servedAt) - Date.parse(observation.station.reading.observedAt);
-  if (!Number.isFinite(serverAgeMs)) return Infinity;
+  if (!Number.isFinite(serverAgeMs) || serverAgeMs < -MAX_FUTURE_SKEW_MS) return Infinity;
   return Math.max(0, serverAgeMs) + Math.max(0, nowMs - observation.receivedAtMs);
 }
 
@@ -86,6 +90,7 @@ export async function loadNearbyWind(
     near: { position: query.position, radiusKm: query.radiusKm },
     categories: query.categories,
     limit: CANDIDATE_LIMIT + 1,
+    profile: LIVE_CATALOGUE_PROFILE,
   }, request));
   if (catalogue.error) {
     return {
@@ -101,12 +106,34 @@ export async function loadNearbyWind(
   const checkedUids: string[] = [];
   const failedUids: string[] = [];
   const feedErrors: StationsClientError[] = [];
-  const usableCount = (): number => observations.filter(observation =>
-    observation.station.latitude !== null && observation.station.longitude !== null &&
-    observationAgeMs(observation) <= query.maxAgeMs,
-  ).length;
+  const isUsable = (observation: NearbyWindObservation, nowMs: number): boolean =>
+    observation.station.latitude !== null &&
+    observation.station.longitude !== null &&
+    observationAgeMs(observation, nowMs) <= query.maxAgeMs;
+  const isNonStale = (observation: NearbyWindObservation, nowMs: number): boolean => {
+    if (!isUsable(observation, nowMs)) return false;
+    const status = pilotFreshness(
+      {
+        observedAt: observation.station.reading.observedAt,
+        servedAt: observation.servedAt,
+        receivedAtMs: observation.receivedAtMs,
+        nowMs,
+      },
+      observation.station,
+      observation.category,
+    );
+    return status === 'live' || status === 'aging';
+  };
+  const usableCount = (): number => {
+    const nowMs = performance.now();
+    return observations.filter(observation => isUsable(observation, nowMs)).length;
+  };
+  const nonStaleCount = (): number => {
+    const nowMs = performance.now();
+    return observations.filter(observation => isNonStale(observation, nowMs)).length;
+  };
 
-  for (let offset = 0; offset < candidates.length && usableCount() < DISPLAY_LIMIT; offset += DISPLAY_LIMIT) {
+  for (let offset = 0; offset < candidates.length && nonStaleCount() < DISPLAY_LIMIT; offset += DISPLAY_LIMIT) {
     const remainingMs = deadline - performance.now();
     if (request.signal?.aborted || remainingMs <= 0) {
       feedErrors.push({
@@ -138,6 +165,7 @@ export async function loadNearbyWind(
       }
       observations.push({
         station,
+        shortName: candidate.shortName ?? null,
         category: candidate.category ?? defaultCategoryForVendor(candidate.vendor),
         categorySource: candidate.category == null ? 'vendor-default' : 'catalogue',
         landform: candidate.landform ?? null,

@@ -167,6 +167,7 @@ export function containsPolygon(rings: PolygonCoordinates, point: Position): boo
 }
 
 export {
+  COUNTRY_CODE_RE,
   INITIAL_SCOPE_REGIONS,
   NORTH_AMERICA_REGIONS,
   NZ_CHATHAMS_BOUNDS,
@@ -174,11 +175,13 @@ export {
   REGIONS,
   coverageForRegions,
   inRegion,
+  inferCountryCode,
   inferRegionCode,
+  isCountryCode,
   isRegionCode,
   regionDescriptor,
 } from './regions.ts';
-export type { RegionCode, RegionDescriptor } from './regions.ts';
+export type { CountryCode, RegionCode, RegionDescriptor } from './regions.ts';
 
 export { createSpatialIndex } from './spatial-index.ts';
 export type { NearbyMatch, SpatialIndex } from './spatial-index.ts';

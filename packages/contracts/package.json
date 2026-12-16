@@ -31,6 +31,10 @@
       "types": "./dist/ndjson.d.ts",
       "import": "./dist/ndjson.js"
     },
+    "./map-snapshot": {
+      "types": "./dist/map-snapshot.d.ts",
+      "import": "./dist/map-snapshot.js"
+    },
     "./build-inventory.json": "./dist/build-inventory.json"
   },
   "scripts": {

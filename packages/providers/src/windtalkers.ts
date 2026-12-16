@@ -18,6 +18,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -56,6 +58,7 @@ import {
   validTemperatureC,
   windDirection,
 } from './observation-values.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 
 export const WEATHERLINK_BULLETIN_URL = 'https://www.weatherlink.com/bulletin/data';
 export const WEATHERLINK_MAP_DATA_URL = 'https://www.weatherlink.com/map/data';
@@ -63,6 +66,16 @@ export const WEATHERLINK_MAP_STATION_URL = 'https://www.weatherlink.com/map/data
 export const SIERRA_GLIDING_STATIONS_URL = 'https://sierragliding.us/api/stations';
 export const CRESTLINE_WEATHER_API_URL = 'https://crestlinesoaring.org/apis/weather-station-data/';
 export const AVIATIONWX_AIRPORTS_URL = 'https://api.aviationwx.org/v1/airports';
+const WEATHERLINK_ALLOWED_HOSTS: readonly string[] = [
+  'weatherlink.com',
+  '.weatherlink.com',
+  'sierragliding.us',
+  '.sierragliding.us',
+  'crestlinesoaring.org',
+  '.crestlinesoaring.org',
+  'aviationwx.org',
+  '.aviationwx.org',
+];
 const CACHE_TTL_SECONDS = 60;
 
 export type WeatherLinkStationConfig = {
@@ -128,8 +141,9 @@ export function parseWeatherLinkBulletin(
     const windGustMps =
       gustKt === null || gustKt < 0 ? null : optionalWindMps(gustKt * KNOTS_TO_MPS);
     const wdirObj = isRecord(w.wind_direction) ? w.wind_direction : null;
+    // windDirectionDeg is defined as degrees true; never substitute magnetic_north.
     const dirDeg = wdirObj
-      ? finiteNumber(wdirObj.true_north ?? wdirObj.magnetic_north)
+      ? finiteNumber(wdirObj.true_north)
       : finiteNumber(w.wind_direction);
     const tempC = validTemperatureC(finiteNumber(w.temperature));
     const dewC = validTemperatureC(finiteNumber(w.dewpoint));
@@ -311,7 +325,13 @@ export const loadWeatherLinkStation = defineStationAdapter<
         : null;
 
     const nowSec = Math.floor(environment.now().getTime() / 1_000);
-    const bulletinBaseUrl = new URL(options.bulletinBaseUrl ?? WEATHERLINK_BULLETIN_URL);
+    const bulletinBaseUrl = assertAllowedUpstreamUrl(
+      options.bulletinBaseUrl ?? WEATHERLINK_BULLETIN_URL,
+      { allowHttpOrigins: [] },
+    );
+    const allowedHosts = options.bulletinBaseUrl
+      ? [bulletinBaseUrl.hostname.toLowerCase(), ...WEATHERLINK_ALLOWED_HOSTS]
+      : WEATHERLINK_ALLOWED_HOSTS;
     const endpoint = sierraId
       ? `https://sierragliding.us/api/station/${encodeURIComponent(sierraId)}/data?start=${nowSec - 7200}&end=${nowSec}&sample=60`
       : crestlineKey
@@ -323,14 +343,17 @@ export const loadWeatherLinkStation = defineStationAdapter<
             : typeof station.locator.endpointUrl === 'string'
               ? station.locator.endpointUrl
               : `${bulletinBaseUrl.toString().replace(/\/$/, '')}/${encodeURIComponent(station.nativeId)}`;
-    const endpointUrl = new URL(endpoint);
+    const endpointUrl = assertAllowedUpstreamUrl(endpoint, {
+      allowedHosts,
+      allowHttpOrigins: [],
+    });
     // Metadata cannot redirect a server credential to an unrelated host.
-    if (cookie && (endpointUrl.protocol !== 'https:' || endpointUrl.origin !== bulletinBaseUrl.origin)) {
+    if (cookie && endpointUrl.origin !== bulletinBaseUrl.origin) {
       throw new Error('WeatherLink authenticated endpoint must use the configured HTTPS origin');
     }
 
     const fetchEnvironment = cookie
-      ? { ...environment, fetch: (input: RequestInfo | URL, init?: RequestInit) => environment.fetch(input, { ...init, redirect: 'error' }) }
+      ? { ...environment, fetch: (input: RequestInfo | URL, init?: RequestInit) => environment.fetch(input, { ...init, redirect: 'manual' }) }
       : environment;
     const text = await fetchUpstreamText(fetchEnvironment, {
       url: endpointUrl,
@@ -474,8 +497,9 @@ export const loadRealtimeTxtStation = defineStationAdapter<
     if (!url) {
       throw new Error(`realtime_txt station ${station.uid} is missing locator.realtimeUrl`);
     }
+    const parsedUrl = assertAllowedUpstreamUrl(url, { allowHttpOrigins: [] });
     const text = await fetchUpstreamText(environment, {
-      url,
+      url: parsedUrl,
       accept: 'text/plain,*/*',
       cacheKey: `realtime_txt/${station.nativeId}`,
       cacheTtlSeconds: 30,
@@ -660,7 +684,7 @@ async function discoverSierraGlidingStations(
           name: `${name} (Sierra Gliding)`,
           latitude,
           longitude,
-          elevationM: elevM !== null ? Math.round(elevM) : null,
+          elevationM: elevM !== null ? plausibleElevationM(Math.round(elevM)) : null,
           country: inferRegionCode({ latitude, longitude }, 'US'),
           region: longitude > -114 ? 'UT' : 'CA',
           timeZone: longitude > -114 ? 'America/Denver' : 'America/Los_Angeles',
@@ -783,11 +807,13 @@ async function discoverWeatherLinkMapStations(
             const rawName = typeof detail.sStation === 'string' ? detail.sStation.trim() : '';
             const name = rawName || `WeatherLink ${candidate.id.slice(0, 8)}`;
             const elevMatch = name.match(/\b([1-4])[',.]?(\d{3})\s*m\b/i);
-            const elevationM = elevMatch
-              ? Number(`${elevMatch[1]}${elevMatch[2]}`)
-              : /Nor-Amberd/i.test(name)
-                ? 2000
-                : null;
+            const elevationM = plausibleElevationM(
+              elevMatch
+                ? Number(`${elevMatch[1]}${elevMatch[2]}`)
+                : /Nor-Amberd/i.test(name)
+                  ? 2000
+                  : null,
+            );
             return {
               uid: formatStationUid('weatherlink', candidate.id),
               vendor: 'weatherlink' as const,
@@ -876,7 +902,10 @@ async function discoverAviationWxStations(
         continue;
       }
       const elevFt = finiteNumber(row.elevation_ft);
-      const elevationM = elevFt !== null ? Math.round(elevFt * FEET_TO_METERS) : null;
+      const elevationM =
+        elevFt !== null && elevFt > -999 && Math.abs(elevFt) < 1e6
+          ? plausibleElevationM(Math.round(elevFt * FEET_TO_METERS))
+          : null;
       const rawName = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id.toUpperCase();
       const faa = typeof row.faa === 'string' && row.faa.trim() ? row.faa.trim().toUpperCase() : id.toUpperCase();
       const nativeId = `avwx-${id}`;
@@ -891,7 +920,7 @@ async function discoverAviationWxStations(
         elevationM,
         country: inferRegionCode({ latitude, longitude }, id.startsWith('cy') ? 'CA' : 'US'),
         region: null,
-        timeZone: typeof row.timezone === 'string' && row.timezone.trim() ? row.timezone.trim() : null,
+        timeZone: validIanaTimeZone(row.timezone),
         pageUrl: typeof row.url === 'string' && row.url.startsWith('http') ? row.url : `https://${id}.aviationwx.org/`,
         category: 'freeflight',
         capabilities: {
@@ -919,6 +948,29 @@ const coverage: Coverage = { kind: 'global' };
 export const weatherLinkProvider: StationNetworkProvider = {
   vendor: 'weatherlink',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  defaults: {
+    capabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'weatherlink');
     const batches: CatalogueStation[][] = [seeds];
@@ -946,6 +998,18 @@ export const weatherLinkProvider: StationNetworkProvider = {
 
 export const realtimeTxtProvider: StationNetworkProvider = createSeededProvider(
   'realtime_txt',
+  {
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 30,
+  },
   station =>
     customStationConfig(station, ({ environment, historyHours, mode }) =>
       loadRealtimeTxtStation({ station }, { environment, historyHours, mode }),

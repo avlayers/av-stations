@@ -45,6 +45,46 @@ export function createStationMarkers(map: L.LeafletGlMap, onSelect: (uid: string
   let focusedUid: string | null = null;
   let viewportKey = '';
 
+  function measureItems(items: readonly { uid: string; item: Item; key: string }[]): boolean {
+    let changed = false;
+    const measured = items.map(({ item, key }) => {
+      const cached = sizes.get(key);
+      if (cached) return cached;
+      const rect = item.label.getBoundingClientRect();
+      const width = rect.width || valueWidth(item.numeric, item.arrow.hidden);
+      const height = rect.height || 22;
+      if (rect.width && rect.height) {
+        if (sizes.size >= 256) sizes.clear();
+        sizes.set(key, { width, height });
+      }
+      return { width, height };
+    });
+    for (const [index, { uid, item }] of items.entries()) {
+      const { width, height } = measured[index];
+      if (item.width !== width || item.height !== height) changed = true;
+      item.width = width;
+      item.height = height;
+      updateClass(uid, item);
+    }
+    return changed;
+  }
+
+  const fontsReady = typeof document !== 'undefined' ? document.fonts?.ready : undefined;
+  if (fontsReady && typeof fontsReady.then === 'function') {
+    void fontsReady.then(() => {
+      sizes.clear();
+      if (markers.size === 0) return;
+      const toMeasure: { uid: string; item: Item; key: string }[] = [];
+      for (const [uid, item] of markers) {
+        if (!item.hasReading || !item.sizeKey) continue;
+        const key = item.sizeKey;
+        updateClass(uid, item, false);
+        toMeasure.push({ uid, item, key });
+      }
+      if (toMeasure.length > 0 && measureItems(toMeasure)) reconcileGeometry();
+    });
+  }
+
   function dispose(item: Item) {
     item.element.removeEventListener('click', item.click);
     item.element.removeEventListener('keydown', item.keydown);
@@ -206,7 +246,9 @@ export function createStationMarkers(map: L.LeafletGlMap, onSelect: (uid: string
       item.status = entry.status;
       item.freshness = view.freshness;
       updateClass(station.uid, item);
-      const aria = `${station.name}: ${item.average}, ${view.direction}, ${view.status}${view.freshness ? `, ${view.freshness}` : ''}${view.observedAt ? `, ${view.age}` : ''}`;
+      const aria = entry.status === 'unavailable'
+        ? `${station.name}: ${view.status}`
+        : `${station.name}: ${item.average}, ${view.direction}, ${view.status}${view.freshness ? `, ${view.freshness}` : ''}${view.observedAt ? `, ${view.age}` : ''}`;
       if (item.element.getAttribute('aria-label') !== aria) item.element.setAttribute('aria-label', aria);
       const title = `${station.name}: ${view.status}${view.freshness ? `, ${view.freshness}` : ''}${view.observedAt ? `, ${view.age}` : ''}`;
       if (item.element.title !== title) item.element.title = title;
@@ -231,25 +273,7 @@ export function createStationMarkers(map: L.LeafletGlMap, onSelect: (uid: string
         }
       }
     }
-    const measured = measure.map(({ item, key }) => {
-      const cached = sizes.get(key);
-      if (cached) return cached;
-      const rect = item.label.getBoundingClientRect();
-      const width = rect.width || valueWidth(item.numeric, item.arrow.hidden);
-      const height = rect.height || 22;
-      if (rect.width && rect.height) {
-        if (sizes.size >= 256) sizes.clear();
-        sizes.set(key, { width, height });
-      }
-      return { width, height };
-    });
-    for (const [index, { uid, item }] of measure.entries()) {
-      const { width, height } = measured[index];
-      if (item.width !== width || item.height !== height) geometryChanged = true;
-      item.width = width;
-      item.height = height;
-      updateClass(uid, item);
-    }
+    if (measure.length > 0 && measureItems(measure)) geometryChanged = true;
     if (geometryChanged) reconcileGeometry();
     for (const item of recolor) updateColor(item);
   }

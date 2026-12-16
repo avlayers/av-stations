@@ -34,7 +34,10 @@ export async function cachedResponse(
       headers.set('X-Station-Cache-Ttl', String(Math.max(0, Math.floor((expiresAt - now) / 1000))));
     }
     for (const name of [STORED_AT, EXPIRES_AT, CACHE_CONTROL]) headers.delete(name);
-    return new Response(response.body, { status: response.status, headers });
+    const init: ResponseInit = headers.has('Content-Encoding')
+      ? { status: response.status, headers, encodeBody: 'manual' }
+      : { status: response.status, headers };
+    return new Response(response.body, init);
   } catch {
     if (match) void match.then(late => { void late?.body?.cancel(); }, () => {});
     return null;
@@ -51,6 +54,14 @@ export async function cacheResponse(
 ): Promise<void> {
   if (!cache || response.status !== 200 || ttlSeconds <= 0) return;
   const reader = response.body?.getReader();
+  const contentLengthHeader = response.headers.get('Content-Length');
+  const parsedLength = contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader.trim())
+    ? Number(contentLengthHeader.trim())
+    : null;
+  const expectedLength = parsedLength !== null && Number.isSafeInteger(parsedLength) ? parsedLength : null;
+  const controllerRef: { current: ReadableStreamDefaultController<Uint8Array> | null } = { current: null };
+  let aborted = false;
+  let receivedBytes = 0;
   try {
     const headers = new Headers(response.headers);
     headers.set(STORED_AT, String(now));
@@ -58,18 +69,46 @@ export async function cacheResponse(
     headers.set(CACHE_CONTROL, headers.get('Cache-Control') ?? 'no-store');
     headers.set('Cache-Control', `public, max-age=${ttlSeconds}`);
     headers.delete('Age');
-    const body = reader ? new ReadableStream({
+    const body = reader ? new ReadableStream<Uint8Array>({
+      start(controller) {
+        controllerRef.current = controller;
+      },
       async pull(controller) {
         try {
           const { done, value } = await reader.read();
-          if (done) controller.close();
-          else controller.enqueue(value);
-        } catch (error) { controller.error(error); }
+          if (aborted) return;
+          if (done) {
+            if (expectedLength !== null && receivedBytes !== expectedLength) {
+              controller.error(new Error(`Truncated cache body: expected ${expectedLength} bytes, got ${receivedBytes}`));
+              return;
+            }
+            controller.close();
+          } else {
+            receivedBytes += value.byteLength;
+            if (expectedLength !== null && receivedBytes > expectedLength) {
+              controller.error(new Error(`Oversized cache body: expected ${expectedLength} bytes, got ${receivedBytes}`));
+              void reader.cancel().catch(() => {});
+              return;
+            }
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          if (!aborted) controller.error(error);
+        }
       },
       cancel: reason => reader.cancel(reason),
     }) : null;
-    await withDeadline(cache.put(key, new Response(body, { headers })), timeoutMs, 'Edge cache timed out');
-  } catch {
+    const init: ResponseInit = headers.has('Content-Encoding')
+      ? { headers, encodeBody: 'manual' }
+      : { headers };
+    await withDeadline(cache.put(key, new Response(body, init)), timeoutMs, 'Edge cache timed out');
+  } catch (error) {
+    aborted = true;
+    try {
+      controllerRef.current?.error(error instanceof Error ? error : new Error('Edge cache fill aborted'));
+    } catch {
+      // Controller may already be closed or errored.
+    }
     void reader?.cancel().catch(() => {});
     // A failed cache fill must not discard a successful source response.
   }
@@ -87,7 +126,10 @@ export function conditionalResponse(response: Response, request: Request): Respo
   }
   if (request.method === 'HEAD') {
     void response.body?.cancel();
-    return new Response(null, { status: response.status, headers: response.headers });
+    const init: ResponseInit = response.headers.has('Content-Encoding')
+      ? { status: response.status, headers: response.headers, encodeBody: 'manual' }
+      : { status: response.status, headers: response.headers };
+    return new Response(null, init);
   }
   return response;
 }

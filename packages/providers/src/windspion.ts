@@ -12,6 +12,7 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -70,7 +71,7 @@ export function parseWindSpionEntry(raw: unknown): WindSpionParsedEntry | null {
     (typeof raw.name === 'string' && raw.name.trim()) ||
     (typeof raw.title === 'string' && raw.title.trim()) ||
     `WindSpion ${nativeId}`;
-  const elevationM = finiteNumber(raw.alt ?? raw.elevation ?? raw.h);
+  const elevationM = plausibleElevationM(finiteNumber(raw.alt ?? raw.elevation ?? raw.h));
   const pageUrl = typeof raw.url === 'string' && raw.url.startsWith('http') ? raw.url : null;
 
   const station: CatalogueStation = {
@@ -220,6 +221,19 @@ const coverage: Coverage = { kind: 'global' };
 export const windSpionProvider: StationNetworkProvider = {
   vendor: 'windspion',
   coverage,
+  manifest: {
+    discoveryMode: 'launch-probed',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: false,
+      history: false,
+    },
+    samplingWindowSeconds: 300,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'windspion');
     const batches: CatalogueStation[][] = [seeds];

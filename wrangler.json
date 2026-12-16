@@ -3,10 +3,13 @@
   "name": "stations",
   "main": "deploy/worker/index.ts",
   "compatibility_date": "2026-10-27",
-  "workers_dev": false,
+  "workers_dev": true,
   "version_metadata": { "binding": "VERSION" },
   "observability": {
     "enabled": true
+  },
+  "triggers": {
+    "crons": ["*/2 * * * *"]
   },
   "assets": {
     "directory": "./web",
@@ -19,8 +22,18 @@
       "bucket_name": "stations-catalogue-private"
     }
   ],
+  "ratelimits": [
+    {
+      "name": "API_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "vars": {
-    "CORS_ORIGIN": "*",
+    "CORS_ORIGIN": "https://www.windmark.app,https://windy-av-preview.pages.dev,https://www.windy.com,https://app.windy.com,http://localhost:*,http://127.0.0.1:*",
     "CATALOGUE_PREFIX": "catalogue/stations",
     "RESPONSE_CACHE_SECONDS": "5",
     "CATALOGUE_CACHE_SECONDS": "300",

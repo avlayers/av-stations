@@ -9,7 +9,7 @@ import {
   type StationMeta,
   type UnavailableReason,
 } from '@azohra/meteo.station';
-import type { RegionCode } from '@stations/geography/regions';
+import type { CountryCode } from '@stations/geography/regions';
 import {
   defaultCategoryForVendor,
   defaultPlaceForStation,
@@ -58,6 +58,9 @@ export function pilotFreshnessThresholds(
   };
 }
 
+/** Observations more than 2 minutes ahead of `servedAt` are rejected as bogus future timestamps. */
+export const MAX_FUTURE_SKEW_MS = 2 * 60_000;
+
 export function pilotFreshness(
   input: {
     readonly observedAt: string;
@@ -68,6 +71,10 @@ export function pilotFreshness(
   meta: Pick<StationMeta, 'recommendedPollSeconds'>,
   category: StationCategory = 'freeflight',
 ): FreshnessStatus {
+  const servedMs = Date.parse(input.servedAt);
+  const observedMs = Date.parse(input.observedAt);
+  if (!Number.isFinite(servedMs) || !Number.isFinite(observedMs)) return 'stale';
+  if (servedMs - observedMs < -MAX_FUTURE_SKEW_MS) return 'stale';
   return freshness(input, pilotFreshnessThresholds(meta, category));
 }
 
@@ -82,7 +89,7 @@ export interface StationFeatureProperties {
   readonly shortName: string | null;
   readonly sourceLabel: string;
   readonly elevationM: number | null;
-  readonly country: RegionCode | null;
+  readonly country: CountryCode | null;
   readonly region: string | null;
   readonly pageUrl: string | null;
   readonly nearestLaunchSlug: string | null;
@@ -114,10 +121,30 @@ export interface StationFeature {
   readonly properties: StationFeatureProperties;
 }
 
+export interface CataloguePagination {
+  readonly revision: string;
+  readonly offset: number;
+  readonly limit: number | null;
+  readonly total: number;
+  readonly nextCursor: string | null;
+}
+
 export interface StationFeatureCollection {
   readonly type: 'FeatureCollection';
   readonly generatedAt: string;
+  readonly pagination?: CataloguePagination;
   readonly features: readonly StationFeature[];
+}
+
+export const DEFAULT_GEOJSON_STREAM_BATCH_SIZE = 250;
+
+export interface CatalogueGeoJsonStreamOptions {
+  /** Number of features serialized per stream pull. Defaults to 250. */
+  readonly batchSize?: number;
+  /** Optional per-station projection applied lazily as each batch is encoded. */
+  readonly mapStation?: (station: CatalogueStation) => CatalogueStation;
+  /** Optional pagination metadata included on paginated FeatureCollections. */
+  readonly pagination?: CataloguePagination;
 }
 
 function pointCoordinates(
@@ -128,11 +155,8 @@ function pointCoordinates(
   return elevationM !== null ? [longitude, latitude, elevationM] : [longitude, latitude];
 }
 
-export function catalogueToGeoJson(
-  stations: readonly CatalogueStation[],
-  generatedAt = new Date().toISOString(),
-): StationFeatureCollection {
-  const features: StationFeature[] = stations.map(station => ({
+export function catalogueStationToGeoJsonFeature(station: CatalogueStation): StationFeature {
+  return {
     type: 'Feature',
     id: station.uid,
     geometry: {
@@ -169,12 +193,92 @@ export function catalogueToGeoJson(
       seaLevelPressureHpa: null,
       capabilities: station.capabilities,
     },
-  }));
+  };
+}
+
+export function catalogueToGeoJson(
+  stations: readonly CatalogueStation[],
+  generatedAt = new Date().toISOString(),
+): StationFeatureCollection {
   return {
     type: 'FeatureCollection',
     generatedAt,
-    features,
+    features: stations.map(catalogueStationToGeoJsonFeature),
   };
+}
+
+/**
+ * Serializes a station catalogue to a GeoJSON `FeatureCollection` as a batched
+ * `ReadableStream<Uint8Array>`, encoding `batchSize` features per pull so large
+ * catalogues never allocate a full `features` array or monolithic JSON string.
+ */
+export function catalogueToGeoJsonStream(
+  stations: Iterable<CatalogueStation>,
+  generatedAt = new Date().toISOString(),
+  options: CatalogueGeoJsonStreamOptions = {},
+): ReadableStream<Uint8Array> {
+  const batchSize = options.batchSize ?? DEFAULT_GEOJSON_STREAM_BATCH_SIZE;
+  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
+    throw new RangeError('batchSize must be a positive safe integer');
+  }
+  const encoder = new TextEncoder();
+  const mapStation = options.mapStation;
+  const header = options.pagination
+    ? `{"type":"FeatureCollection","generatedAt":${JSON.stringify(generatedAt)},"pagination":${JSON.stringify(options.pagination)},"features":[`
+    : `{"type":"FeatureCollection","generatedAt":${JSON.stringify(generatedAt)},"features":[`;
+
+  let iterator: Iterator<CatalogueStation> | null = null;
+  let headerSent = false;
+  let emittedCount = 0;
+
+  return new ReadableStream<Uint8Array>({
+    start() {
+      iterator = stations[Symbol.iterator]();
+    },
+    pull(controller) {
+      if (!iterator) {
+        controller.close();
+        return;
+      }
+      const parts: string[] = [];
+      if (!headerSent) {
+        parts.push(header);
+        headerSent = true;
+      }
+      let batchCount = 0;
+      let done = false;
+      while (batchCount < batchSize) {
+        const next = iterator.next();
+        if (next.done) {
+          done = true;
+          break;
+        }
+        const station = mapStation ? mapStation(next.value) : next.value;
+        const featureJson = JSON.stringify(catalogueStationToGeoJsonFeature(station));
+        if (emittedCount > 0) {
+          parts.push(',', featureJson);
+        } else {
+          parts.push(featureJson);
+        }
+        emittedCount += 1;
+        batchCount += 1;
+      }
+      if (done) {
+        parts.push(']}');
+        iterator = null;
+      }
+      controller.enqueue(encoder.encode(parts.join('')));
+      if (done) {
+        controller.close();
+      }
+    },
+    cancel() {
+      if (iterator?.return) {
+        iterator.return();
+      }
+      iterator = null;
+    },
+  });
 }
 
 function stationToFeature(

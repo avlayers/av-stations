@@ -1,3 +1,5 @@
+import { MAX_FUTURE_SKEW_MS } from '@stations/contracts';
+
 export const KNOTS_TO_MPS = 0.5144444444444445;
 export const MPH_TO_MPS = 0.44704;
 export const FEET_TO_METERS = 0.3048;
@@ -20,7 +22,7 @@ export function isRecentObservation(
   const obsMs = typeof observedAt === 'number' ? observedAt : observationTimeMs(observedAt);
   if (!Number.isFinite(obsMs) || !Number.isFinite(nowMs)) return false;
   const ageMs = nowMs - obsMs;
-  return ageMs <= maxAgeMs && ageMs >= -86_400_000;
+  return ageMs <= maxAgeMs && ageMs >= -MAX_FUTURE_SKEW_MS;
 }
 
 /** Magnus approximation for relative humidity (%) from temperature and dew point (°C). */
@@ -100,8 +102,19 @@ export function optionalWindMps(value: number | null): number | null {
   return value !== null && Number.isFinite(value) && value >= 0 && value <= 140 ? value : null;
 }
 
+/**
+ * Hardware loggers commonly emit 99.0, 99.9, 999, 999.0, 999.9, or 9999 (or negative
+ * equivalents) as missing-value wind sentinels. Filter these before unit conversion so
+ * e.g. 99.0 km/h (27.5 m/s) or 99.0 kt (50.9 m/s) is not mistaken for real wind.
+ */
+export function isWindSentinel(raw: number): boolean {
+  const abs = Math.abs(raw);
+  return abs === 99 || abs === 99.9 || abs === 999 || abs === 999.9 || abs === 9999;
+}
+
+/** Plausible mean sea-level pressure (hPa); excludes unreduced high-altitude station pressure. */
 export function pressureHpa(value: number | null): number | null {
-  return value !== null && value >= 300 && value <= 1100 ? value : null;
+  return value !== null && Number.isFinite(value) && value >= 850 && value <= 1100 ? value : null;
 }
 
 export function validTemperatureC(value: number | null): number | null {

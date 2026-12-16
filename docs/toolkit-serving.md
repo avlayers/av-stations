@@ -51,9 +51,11 @@ All routes accept `GET` and `HEAD`. Selection query params are shared:
 | `place` | CSV of `airport` / `mountain` (physical siting; unknown stations excluded) |
 | `landform` | CSV of `summit` / `ridge` / `slope` / `valley` / `flat` |
 | `launch` | Nearest-launch slug |
-| `limit` | Max stations returned |
+| `limit` | Max stations returned (also page size when paired with `cursor` on `/catalogue`) |
+| `cursor` | Opaque revision-bound pagination cursor on `/catalogue`; returns `409` if the catalogue revision changes mid-traversal |
 | `format` | `geojson` on `/catalogue` and `/feed` |
 | `profile` | `live` on `/catalogue` returns the lean wind-only document (see below) |
+| `scope` | `default` (launch corridor + `freeflight`/`mountain`/`airport`/`marine`) or `all` on `/map-directory.bin` and `/map-snapshot.bin` |
 | `hours` | History window on `/feed` (validated against `maxHistoryHours`) |
 | `history` | `0` on `/feed` loads current readings only and returns `history: null`. `1` or absent keeps the history window |
 
@@ -65,6 +67,8 @@ All routes accept `GET` and `HEAD`. Selection query params are shared:
 | `/live` | Live stream when the vendor supports it | |
 | `/history` | Archive window when available | |
 | `/climatology` | Climatology when available | |
+| `/map-directory.bin` | Compact columnar binary station directory (`application/octet-stream`, pre-gzipped) | Long-lived edge cache (`max-age=86400`, `stale-while-revalidate=604800`); embeds 32-byte `catalogueRevision` digest |
+| `/map-snapshot.bin` | Bulk observation snapshot indexed by `dirIndex` (`application/octet-stream`, pre-gzipped) | Refreshed by Worker cron (`*/2 * * * *`), edge-cached (`max-age=45`, `stale-while-revalidate=120`); clients reject revision mismatch and refresh `/map-directory.bin` |
 
 Invalid filters fail closed with `400`. Missing routes return `404`.
 
@@ -158,7 +162,9 @@ live in [Deploy](deploy.md#cache-configuration).
 Cloudflare Cache API entries are local to a data center and may be evicted;
 soft/hard expiry is implemented explicitly. This is not a global refresh lock.
 The local explorer uses an in-memory cache. Unfiltered public catalogues stream
-from R2 (the live profile is pre-gzipped); hosts without R2 memoize encoded bytes.
+from R2 (the live JSON and GeoJSON profiles are pre-gzipped); hosts without R2
+memoize encoded bytes up to `maxMemoizedCatalogueStations` (default 5,000) and
+stream larger catalogues chunk-by-chunk.
 
 ## Batching and subrequests
 

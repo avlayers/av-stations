@@ -14,18 +14,17 @@ import {
   type Reading,
 } from '@azohra/meteo.station';
 import {
-  logUpstreamFailure,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
 import {
   defineStationAdapter,
-  resolveEnvironment,
 } from './server.ts';
 import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -40,10 +39,12 @@ import {
   stationMetaFromCatalogue,
   unconfiguredCustomStation,
 } from './azohra-vendors.ts';
+import { assertAllowedUpstreamUrl } from './transport.ts';
 import type { DiscoverOptions, StationNetworkProvider } from './types.ts';
 
 export const CONAGUA_EMAS_CAPAS_URL =
   'https://smn.conagua.gob.mx/tools/PHP/ConsultaCapas.php?clave=20&tipo=EMAS';
+const CONAGUA_ALLOWED_HOSTS: readonly string[] = ['conagua.gob.mx', '.conagua.gob.mx'];
 const CACHE_TTL_SECONDS = 600;
 
 export type ConaguaStationConfig = {
@@ -79,7 +80,7 @@ export function parseConaguaEmasCatalogue(text: string): CatalogueStation[] {
       typeof row.nombre === 'string' && row.nombre.trim()
         ? row.nombre.trim()
         : `CONAGUA EMA ${nativeId}`;
-    const elevationM = finiteNumber(row.altitud ?? row.elevation);
+    const elevationM = plausibleElevationM(finiteNumber(row.altitud ?? row.elevation));
 
     stations.push({
       uid: formatStationUid('conagua', nativeId),
@@ -172,9 +173,13 @@ export const loadConaguaStation = defineStationAdapter<
         ? station.locator.endpointUrl
         : options.capasUrl;
     if (!endpoint) throw new Error('CONAGUA station requires an observation endpoint; ConsultaCapas only provides catalogue metadata');
+    const endpointUrl = assertAllowedUpstreamUrl(endpoint, {
+      allowedHosts: CONAGUA_ALLOWED_HOSTS,
+      allowHttpOrigins: [],
+    });
 
     const text = await fetchUpstreamText(environment, {
-      url: endpoint,
+      url: endpointUrl,
       cacheKey: `conagua/ema/${station.nativeId}`,
       cacheTtlSeconds: CACHE_TTL_SECONDS,
       subject: `CONAGUA EMA ${station.nativeId}`,
@@ -189,38 +194,59 @@ export const loadConaguaStation = defineStationAdapter<
 
 const coverage: Coverage = { kind: 'global' };
 
+/**
+ * CONAGUA remote discovery is disabled until a live-verified SMN EMA observation
+ * endpoint is available: `ConsultaCapas.php` only returns catalogue metadata
+ * without `locator.endpointUrl`, which `toStationConfig` requires.
+ * Explicit seeds carrying a verified `locator.endpointUrl` are still preserved.
+ */
 export const conaguaProvider: StationNetworkProvider = {
   vendor: 'conagua',
   coverage,
+  manifest: {
+    discoveryMode: 'disabled',
+    secretEnvVars: [],
+    requiredLocatorKeys: ['endpointUrl'],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: false,
+    },
+    samplingWindowSeconds: 600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
+  discoveryMode: 'disabled',
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
-    const seeds = (options.seeds ?? []).filter(station => station.vendor === 'conagua');
-    const batches: CatalogueStation[][] = [seeds];
+    const seeds = (options.seeds ?? []).filter(
+      station =>
+        station.vendor === 'conagua' &&
+        typeof station.locator.endpointUrl === 'string' &&
+        station.locator.endpointUrl.trim().length > 0,
+    );
     const regions = options.regions ?? INITIAL_SCOPE_REGIONS;
 
-    if (options.includeRemoteDiscovery !== false && regions.includes('MX')) {
-      const environment = resolveEnvironment(options.environment);
-      try {
-        const text = await fetchUpstreamText(environment, {
-          url: CONAGUA_EMAS_CAPAS_URL,
-          cacheKey: 'conagua/emas/all',
-          cacheTtlSeconds: 3_600,
-          subject: 'SMN CONAGUA EMAs catalogue',
-          timeoutMs: 10_000,
-        });
-        batches.push(parseConaguaEmasCatalogue(text));
-      } catch (error) {
-        logUpstreamFailure(environment, 'CONAGUA discovery failed', error);
-        // Fallback to seeds
-      }
-    }
+    options.onDiscoveryLedger?.({
+      discoveryMode: 'disabled',
+      expectedQueries: 0,
+      completedQueries: 0,
+    });
 
-    return filterCatalogueStations(mergeCatalogueStations(batches), {
+    return filterCatalogueStations(mergeCatalogueStations([seeds]), {
       ...options,
       regions,
     });
   },
   toStationConfig(station: CatalogueStation): StationConfigInput {
     if (typeof station.locator.endpointUrl !== 'string' || !station.locator.endpointUrl.trim()) {
+      return unconfiguredCustomStation(station, 'SMN CONAGUA EMA');
+    }
+    try {
+      assertAllowedUpstreamUrl(station.locator.endpointUrl, {
+        allowedHosts: CONAGUA_ALLOWED_HOSTS,
+        allowHttpOrigins: [],
+      });
+    } catch {
       return unconfiguredCustomStation(station, 'SMN CONAGUA EMA');
     }
     return customStationConfig(station, ({ environment, historyHours, mode }) =>

@@ -460,6 +460,11 @@ body.has-alt .stationList {
   text-align: right;
 }
 
+.altReadout.is-override {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
 /* Footer is under the rose. Distance only, centered, until a height is known. */
 .stationDetail .meta {
   position: relative;

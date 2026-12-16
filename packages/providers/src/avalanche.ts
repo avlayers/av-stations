@@ -32,6 +32,8 @@ import { fetchUpstreamText } from '@azohra/meteo.station/server';
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
+  validIanaTimeZone,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -105,7 +107,7 @@ export function parseAvalancheCanadaStations(text: string): CatalogueStation[] {
     }
 
     const country = inferRegionCode({ latitude, longitude });
-    const elevationM = finiteNumber(row.elevation ?? row.altitude);
+    const elevationM = plausibleElevationM(finiteNumber(row.elevation ?? row.altitude));
     const name =
       typeof row.name === 'string' && row.name.trim()
         ? row.name.trim()
@@ -121,10 +123,7 @@ export function parseAvalancheCanadaStations(text: string): CatalogueStation[] {
       elevationM,
       country,
       region: null,
-      timeZone:
-        typeof row.timezone === 'string' && row.timezone.trim()
-          ? row.timezone.trim()
-          : null,
+      timeZone: validIanaTimeZone(row.timezone),
       pageUrl: 'https://www.avalanche.ca/weather/stations',
       category: 'mountain',
       capabilities: {
@@ -304,7 +303,10 @@ export function parseSnowObsCurrentGeoJson(
     const solar = finiteNumber(data.solar_radiation);
 
     const elevFt = finiteNumber(props.elevation);
-    const elevationM = elevFt !== null ? Math.round(elevFt * FEET_TO_METERS) : null;
+    const elevationM =
+      elevFt !== null && elevFt > -999 && Math.abs(elevFt) < 1e6
+        ? plausibleElevationM(Math.round(elevFt * FEET_TO_METERS))
+        : null;
     const meta = isRecord(props.meta) ? props.meta : null;
     const region = typeof meta?.state === 'string' && meta.state.trim() ? meta.state.trim() : null;
     const country = inferRegionCode({ latitude, longitude }, 'US');
@@ -323,7 +325,7 @@ export function parseSnowObsCurrentGeoJson(
       elevationM,
       country,
       region,
-      timeZone: typeof props.timezone === 'string' && props.timezone.trim() ? props.timezone.trim() : null,
+      timeZone: validIanaTimeZone(props.timezone),
       pageUrl: 'https://avalanche.org/',
       category: 'mountain',
       capabilities: {
@@ -465,6 +467,19 @@ const coverage: Coverage = { kind: 'global' };
 export const avalancheProvider: StationNetworkProvider = {
   vendor: 'avalanche',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: true,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 3_600,
+    recommendedPollSeconds: CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'avalanche');
     const batches: CatalogueStation[][] = [seeds];

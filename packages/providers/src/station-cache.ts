@@ -1,5 +1,6 @@
 import { stationSchema, type CatalogueStation, type Station } from '@stations/contracts';
 import type { ServerEnvironment } from '@azohra/meteo.station/server';
+import { withDeadline } from './deadline.ts';
 import { createRequestEnvironment } from './server.ts';
 
 /** Cache age is measured since a successful load, independently from observation freshness. */
@@ -9,6 +10,7 @@ export interface StationCachePolicy {
   readonly sonicFreshSeconds?: number;
   readonly sonicMaxAgeSeconds?: number;
   readonly cacheTimeoutMs?: number;
+  readonly refreshTimeoutMs?: number;
 }
 
 /** The host owns background work; Workers bind this to the current request's ctx.waitUntil. */
@@ -38,6 +40,10 @@ export function createStationCache(environment?: ServerEnvironment, policy: Stat
     throw new RangeError('Cache freshSeconds must not exceed maxAgeSeconds');
   }
   const cacheTimeoutMs = policy.cacheTimeoutMs ?? 100;
+  const refreshTimeoutMs = policy.refreshTimeoutMs ?? 30_000;
+  if (!Number.isFinite(refreshTimeoutMs) || refreshTimeoutMs <= 0) {
+    throw new RangeError('Cache refreshTimeoutMs must be positive');
+  }
   const resolved = createRequestEnvironment(environment, cacheTimeoutMs);
   const now = () => resolved.now().getTime();
   const entries = new Map<string, { snapshot: Snapshot; bytes: number }>();
@@ -107,6 +113,25 @@ export function createStationCache(environment?: ServerEnvironment, policy: Stat
       }
       if (station.status !== 'ok') return retained() ?? { station, state: 'miss', freshUntil: 0 };
       const at = now();
+      if (maxAgeSeconds > 0) {
+        const existing = entries.get(key)?.snapshot;
+        const current = existing && existing.staleUntil > at
+          ? existing
+          : previous && previous.staleUntil > at
+            ? previous
+            : null;
+        if (current) {
+          const currentObserved = observedAtMs(current.station);
+          const nextObserved = observedAtMs(station);
+          if (currentObserved !== null && nextObserved !== null && nextObserved < currentObserved) {
+            return {
+              station: current.station,
+              state: current.freshUntil > at ? 'hit' : 'stale',
+              freshUntil: current.freshUntil,
+            };
+          }
+        }
+      }
       const snapshot = { station, freshUntil: at + freshSeconds * 1000, staleUntil: at + maxAgeSeconds * 1000 };
       if (maxAgeSeconds > 0) {
         const text = JSON.stringify(snapshot);
@@ -123,14 +148,15 @@ export function createStationCache(environment?: ServerEnvironment, policy: Stat
       // Keep a bounded lease, never another request's promise. Cancelled hosts cannot strand it.
       for (const [id, until] of refreshing) if (until <= now()) refreshing.delete(id);
       if (!refreshing.has(key) && refreshing.size < 256) {
-        const lease = now() + 30_000;
+        const lease = now() + refreshTimeoutMs;
         refreshing.set(key, lease);
         const finish = (failed: boolean) => {
           if (refreshing.get(key) !== lease) return;
           if (failed) refreshing.set(key, now() + Math.max(1, freshSeconds) * 1000);
           else refreshing.delete(key);
         };
-        const task = refresh().then(result => finish(result.state === 'stale'), () => finish(true));
+        const task = withDeadline(refresh(), refreshTimeoutMs, 'Background station refresh timed out')
+          .then(result => finish(result.state === 'stale'), () => finish(true));
         context.waitUntil(task);
       }
       return stale;
@@ -144,4 +170,10 @@ export function createStationCache(environment?: ServerEnvironment, policy: Stat
 function seconds(value: number): number {
   if (!Number.isFinite(value) || value < 0) throw new RangeError('Cache seconds must be non-negative');
   return value;
+}
+
+function observedAtMs(station: Station): number | null {
+  if (station.status !== 'ok') return null;
+  const parsed = Date.parse(station.reading.observedAt);
+  return Number.isFinite(parsed) ? parsed : null;
 }

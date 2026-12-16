@@ -16,6 +16,7 @@ import {
 import {
   formatStationUid,
   mergeCatalogueStations,
+  plausibleElevationM,
   type CatalogueStation,
 } from '@stations/contracts';
 import {
@@ -36,7 +37,6 @@ import {
   isRecord,
   observationTimeMs,
   optionalWindMps,
-  pressureHpa,
   relativeHumidityFromDewPoint,
   utcPartsMs,
   validTemperatureC,
@@ -144,7 +144,7 @@ export function parseClimateNetDeviceList(text: string): CatalogueStation[] {
       (typeof row.region === 'string' && row.region.trim()) ||
       null;
     const alt = finiteNumber(row.altitude ?? row.elevation);
-    const elevationM = alt !== null ? Math.round(alt) : null;
+    const elevationM = alt !== null ? plausibleElevationM(Math.round(alt)) : null;
     const country = inferRegionCode({ latitude, longitude }, 'AM');
 
     stations.push({
@@ -205,13 +205,13 @@ export function parseClimateNetLatest(text: string, timeZone = 'Asia/Yerevan'): 
   const dirDeg = compassToDegrees(first.direction ?? first.wind_direction);
   const temperatureC = validTemperatureC(finiteNumber(first.temperature));
   const rh = finiteNumber(first.humidity);
-  const baroHpa = pressureHpa(finiteNumber(first.pressure));
   const uv = finiteNumber(first.uv);
   const rain = finiteNumber(first.rain);
 
+  // ClimateNet BME280 sensors report unreduced station pressure (e.g. 871 hPa at 1,322 m),
+  // never mean sea-level pressure. Leave seaLevelPressureHpa null per contract.
   const hasConditions =
     (rh !== null && rh >= 0 && rh <= 100) ||
-    baroHpa !== null ||
     (uv !== null && uv >= 0) ||
     (rain !== null && rain >= 0);
 
@@ -219,7 +219,7 @@ export function parseClimateNetLatest(text: string, timeZone = 'Asia/Yerevan'): 
     ? {
         ...emptyConditions(),
         relativeHumidityPercent: rh !== null && rh >= 0 && rh <= 100 ? rh : null,
-        seaLevelPressureHpa: baroHpa,
+        seaLevelPressureHpa: null,
         uvIndex: uv !== null && uv >= 0 ? uv : null,
         precipitationTodayMm: rain !== null && rain >= 0 ? rain : null,
       }
@@ -265,7 +265,7 @@ export function parseClimateNetGraph(text: string, timeZone = 'Asia/Yerevan'): H
         windLullMps: null,
         windDirectionDeg: isCalm(windAvgMps) ? null : dirDeg,
         temperatureC: validTemperatureC(finiteNumber(row.temperature)),
-        seaLevelPressureHpa: pressureHpa(finiteNumber(row.pressure)),
+        seaLevelPressureHpa: null,
       });
     } catch {
       // Skip malformed point
@@ -331,6 +331,19 @@ const coverage: Coverage = { kind: 'global' };
 export const climatenetProvider: StationNetworkProvider = {
   vendor: 'climatenet',
   coverage,
+  manifest: {
+    discoveryMode: 'enumerated',
+    secretEnvVars: [],
+    requiredLocatorKeys: [],
+    defaultCapabilities: {
+      gustLull: false,
+      temperature: true,
+      conditions: true,
+      history: true,
+    },
+    samplingWindowSeconds: 900,
+    recommendedPollSeconds: CLIMATENET_CACHE_TTL_SECONDS,
+  },
   async discover(options: DiscoverOptions = {}): Promise<CatalogueStation[]> {
     const seeds = (options.seeds ?? []).filter(station => station.vendor === 'climatenet');
     const batches: CatalogueStation[][] = [seeds];

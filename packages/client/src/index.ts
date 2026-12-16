@@ -24,13 +24,19 @@ import {
 } from '@azohra/meteo.station/client';
 import {
   catalogueToGeoJson,
+  decodeMapDirectory,
+  decodeMapSnapshot,
   defaultCategoryForVendor,
   defaultPlaceForStation,
   feedToGeoJson,
+  mapSnapshotMatchesDirectory,
   parseStationCatalogueJson,
   parseStationCurrentJson,
   parseStationFeedJson,
   type CatalogueStation,
+  type MapDirectory,
+  type MapSnapshot,
+  type MapSnapshotScope,
   type StationCatalogueDocument,
   type StationCategory,
   type StationCurrent,
@@ -42,10 +48,12 @@ import {
 } from '@stations/contracts';
 import {
   createSpatialIndex,
+  distanceKm,
+  normalizeLongitude,
   type Bounds,
+  type CountryCode,
   type NearbyMatch,
   type Position,
-  type RegionCode,
 } from '@stations/geography';
 
 export {
@@ -77,7 +85,7 @@ export type {
 };
 
 export interface CatalogueQueryFilter {
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -122,7 +130,9 @@ function applyCatalogueFilter(
 ): CatalogueStation[] {
   if (!hasActiveFilter(filter)) return [...stations];
   const activeFilter = filter!;
-  const countrySet = activeFilter.countries?.length ? new Set(activeFilter.countries) : null;
+  const countrySet = activeFilter.countries?.length
+    ? new Set(activeFilter.countries.map(code => code.trim().toUpperCase()))
+    : null;
   const vendorSet = activeFilter.vendors?.length ? new Set(activeFilter.vendors) : null;
   const categorySet = activeFilter.categories?.length ? new Set(activeFilter.categories) : null;
   const placeSet = activeFilter.places?.length ? new Set(activeFilter.places) : null;
@@ -192,7 +202,29 @@ export function createCatalogueIndex(document: StationCatalogueDocument): Catalo
       return byUidMap.get(uid);
     },
     inBounds(bounds: Bounds, filter?: CatalogueQueryFilter): CatalogueStation[] {
-      return applyCatalogueFilter(spatial.queryBounds(bounds), filter);
+      const candidates = applyCatalogueFilter(
+        spatial.queryBounds(bounds),
+        filter ? { ...filter, limit: undefined } : undefined,
+      );
+      if (filter?.limit !== undefined) {
+        if (!Number.isFinite(filter.limit) || filter.limit <= 0) return [];
+        const [west, south, east, north] = bounds;
+        const span = east >= west ? east - west : east + 360 - west;
+        const center: Position = {
+          latitude: (south + north) / 2,
+          longitude: normalizeLongitude(west + span / 2),
+        };
+        return candidates
+          .map(station => ({ station, distance: distanceKm(center, station) }))
+          .sort(
+            (a, b) =>
+              a.distance - b.distance ||
+              (a.station.uid < b.station.uid ? -1 : a.station.uid > b.station.uid ? 1 : 0),
+          )
+          .slice(0, Math.floor(filter.limit))
+          .map(item => item.station);
+      }
+      return candidates;
     },
     near(
       center: Position,
@@ -217,13 +249,15 @@ export function createCatalogueIndex(document: StationCatalogueDocument): Catalo
 }
 
 export interface SpatialQueryParams {
+  /** Single-station UID for `/current`, `/live`, and `/history` routes. */
+  readonly station?: string;
   readonly ids?: readonly string[];
   readonly bounds?: Bounds;
   readonly near?: {
     readonly position: Position;
     readonly radiusKm: number;
   };
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -235,6 +269,10 @@ export interface SpatialQueryParams {
   readonly history?: boolean;
   /** Catalogue profile, e.g. `live` for the lean wind-only document. */
   readonly profile?: string;
+  /** Map directory/snapshot scope (`default` or `all`). */
+  readonly scope?: MapSnapshotScope;
+  /** Optional 64-hex catalogueRevision digest for cache-busted `/map-directory.bin` refresh. */
+  readonly rev?: string;
 }
 
 export interface StationsRequestOptions {
@@ -251,7 +289,7 @@ export interface StationsClientOptions {
 }
 
 export interface StationsClientError {
-  readonly kind: 'http' | 'network' | 'parse' | 'aborted' | 'timeout' | 'unknown';
+  readonly kind: 'http' | 'network' | 'parse' | 'aborted' | 'timeout' | 'mismatch' | 'unknown';
   readonly message: string;
   readonly status?: number;
 }
@@ -260,8 +298,23 @@ export type StationsClientResult<T> =
   | { readonly data: T; readonly error: null }
   | { readonly data: null; readonly error: StationsClientError };
 
+export interface SyncedMapSnapshot {
+  readonly directory: MapDirectory;
+  readonly snapshot: MapSnapshot;
+  readonly directoryRefreshed: boolean;
+}
+
+export type StationsApiRoute =
+  | 'catalogue'
+  | 'feed'
+  | 'current'
+  | 'live'
+  | 'history'
+  | 'map-directory.bin'
+  | 'map-snapshot.bin';
+
 export interface StationsClient {
-  endpointUrl(route: 'catalogue' | 'feed' | 'current' | 'live' | 'history', query?: SpatialQueryParams): string;
+  endpointUrl(route: StationsApiRoute, query?: SpatialQueryParams): string;
   loadCatalogue(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationCatalogueDocument | null>;
   loadCatalogueIndex(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<CatalogueIndex | null>;
   loadFeed(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationFeed | null>;
@@ -275,6 +328,15 @@ export interface StationsClient {
   loadCatalogueResult?(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationsClientResult<StationCatalogueDocument>>;
   loadFeedResult?(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationsClientResult<StationFeed>>;
   loadCurrentResult?(uid: string, request?: StationsRequestOptions): Promise<StationsClientResult<StationCurrent>>;
+  loadMapDirectory?(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<MapDirectory | null>;
+  loadMapSnapshot?(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<MapSnapshot | null>;
+  loadMapDirectoryResult?(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<StationsClientResult<MapDirectory>>;
+  loadMapSnapshotResult?(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<StationsClientResult<MapSnapshot>>;
+  loadSyncedMapSnapshot?(
+    currentDirectory: MapDirectory | null,
+    scope?: MapSnapshotScope,
+    request?: StationsRequestOptions,
+  ): Promise<StationsClientResult<SyncedMapSnapshot>>;
 }
 
 /** Clients created by createStationsClient always expose detailed request results. */
@@ -282,11 +344,21 @@ export interface StationsHttpClient extends StationsClient {
   loadCatalogueResult(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationsClientResult<StationCatalogueDocument>>;
   loadFeedResult(query?: SpatialQueryParams, request?: StationsRequestOptions): Promise<StationsClientResult<StationFeed>>;
   loadCurrentResult(uid: string, request?: StationsRequestOptions): Promise<StationsClientResult<StationCurrent>>;
+  loadMapDirectory(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<MapDirectory | null>;
+  loadMapSnapshot(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<MapSnapshot | null>;
+  loadMapDirectoryResult(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<StationsClientResult<MapDirectory>>;
+  loadMapSnapshotResult(scope?: MapSnapshotScope, request?: StationsRequestOptions): Promise<StationsClientResult<MapSnapshot>>;
+  loadSyncedMapSnapshot(
+    currentDirectory: MapDirectory | null,
+    scope?: MapSnapshotScope,
+    request?: StationsRequestOptions,
+  ): Promise<StationsClientResult<SyncedMapSnapshot>>;
 }
 
 function buildQueryString(query?: SpatialQueryParams): string {
   if (!query) return '';
   const params = new URLSearchParams();
+  if (query.station) params.set('station', query.station);
   if (query.ids?.length) params.set('ids', query.ids.join(','));
   if (query.bounds) params.set('bbox', query.bounds.join(','));
   if (query.near) {
@@ -305,6 +377,8 @@ function buildQueryString(query?: SpatialQueryParams): string {
   if (query.hours !== undefined) params.set('hours', String(query.hours));
   if (query.history === false) params.set('history', '0');
   if (query.profile) params.set('profile', query.profile);
+  if (query.scope && query.scope !== 'default') params.set('scope', query.scope);
+  if (query.rev) params.set('rev', query.rev);
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -331,9 +405,86 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
   validateTimeout(defaultTimeoutMs);
 
   const endpointUrl = (
-    route: 'catalogue' | 'feed' | 'current' | 'live' | 'history',
+    route: StationsApiRoute,
     query?: SpatialQueryParams,
   ): string => `${base}/${route}${buildQueryString(query)}`;
+
+  async function requestBinary<T>(
+    url: string,
+    decode: (bytes: Uint8Array) => T,
+    request: StationsRequestOptions = {},
+    cacheMode?: RequestCache,
+  ): Promise<StationsClientResult<T>> {
+    const timeoutMs = request.timeoutMs ?? defaultTimeoutMs;
+    validateTimeout(timeoutMs);
+    const controller = new AbortController();
+    let cancellation: StationsClientError | null = null;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const abort = (kind: 'aborted' | 'timeout'): void => {
+      if (controller.signal.aborted) return;
+      cancellation = {
+        kind,
+        message: kind === 'timeout' ? 'Station request timed out' : 'Station request was cancelled',
+      };
+      controller.abort();
+    };
+    const onExternalAbort = (): void => abort('aborted');
+    let onAbort: () => void = () => {};
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(new Error('Station request cancelled'));
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    request.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    if (request.signal?.aborted) onExternalAbort();
+    if (timeoutMs > 0) timeout = setTimeout(() => abort('timeout'), timeoutMs);
+
+    const performRequest = async (): Promise<StationsClientResult<T>> => {
+      if (controller.signal.aborted) throw new Error('Station request cancelled');
+      const headers: Record<string, string> = { Accept: 'application/octet-stream' };
+      if (cacheMode === 'reload') {
+        headers['Cache-Control'] = 'no-cache';
+      }
+      const response = await fetchImpl(url, {
+        headers,
+        signal: controller.signal,
+        ...(cacheMode ? { cache: cacheMode } : {}),
+      });
+      if (!response.ok) {
+        return {
+          data: null,
+          error: { kind: 'http', message: `Station request failed with HTTP ${response.status}`, status: response.status },
+        };
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      try {
+        return { data: decode(bytes), error: null };
+      } catch (error) {
+        return {
+          data: null,
+          error: {
+            kind: 'parse',
+            message: error instanceof Error ? error.message : 'Station binary response is invalid',
+          },
+        };
+      }
+    };
+
+    try {
+      return await Promise.race([performRequest(), cancelled]);
+    } catch (error) {
+      return {
+        data: null,
+        error: cancellation ?? {
+          kind: 'network',
+          message: error instanceof Error ? error.message : 'Station request failed',
+        },
+      };
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      request.signal?.removeEventListener('abort', onExternalAbort);
+      controller.signal.removeEventListener('abort', onAbort);
+    }
+  }
 
   async function requestJson<T>(
     url: string,
@@ -418,13 +569,94 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
     uid: string,
     request?: StationsRequestOptions,
   ): Promise<StationsClientResult<StationCurrent>> =>
-    requestJson(`${base}/current?station=${encodeURIComponent(uid)}`, parseStationCurrentJson, request);
+    requestJson(endpointUrl('current', { station: uid }), parseStationCurrentJson, request);
+  const loadMapDirectoryResult = (
+    scope: MapSnapshotScope = 'default',
+    request?: StationsRequestOptions,
+    cacheMode?: RequestCache,
+    rev?: string,
+  ): Promise<StationsClientResult<MapDirectory>> => {
+    const query: SpatialQueryParams | undefined =
+      scope === 'default' && !rev
+        ? undefined
+        : {
+            ...(scope !== 'default' ? { scope } : {}),
+            ...(rev ? { rev } : {}),
+          };
+    return requestBinary(
+      endpointUrl('map-directory.bin', query),
+      decodeMapDirectory,
+      request,
+      cacheMode,
+    );
+  };
+  const loadMapSnapshotResult = (
+    scope: MapSnapshotScope = 'default',
+    request?: StationsRequestOptions,
+  ): Promise<StationsClientResult<MapSnapshot>> =>
+    requestBinary(
+      endpointUrl('map-snapshot.bin', scope === 'default' ? undefined : { scope }),
+      decodeMapSnapshot,
+      request,
+    );
+
+  async function loadSyncedMapSnapshot(
+    currentDirectory: MapDirectory | null,
+    scope: MapSnapshotScope = 'default',
+    request?: StationsRequestOptions,
+  ): Promise<StationsClientResult<SyncedMapSnapshot>> {
+    let directory = currentDirectory && currentDirectory.scope === scope ? currentDirectory : null;
+    let directoryRefreshed = false;
+    if (!directory) {
+      const dirResult = await loadMapDirectoryResult(scope, request);
+      if (dirResult.error) return dirResult;
+      directory = dirResult.data;
+      directoryRefreshed = true;
+    }
+    const snapResult = await loadMapSnapshotResult(scope, request);
+    if (snapResult.error) return snapResult;
+    if (mapSnapshotMatchesDirectory(directory, snapResult.data)) {
+      return { data: { directory, snapshot: snapResult.data, directoryRefreshed }, error: null };
+    }
+    // Snapshot revision differs from cached directory: refresh map-directory.bin
+    // with the target revision + Cache-Control: no-cache / reload so stale edge
+    // caches never pin the client to an older directory.
+    const refreshedDirResult = await loadMapDirectoryResult(
+      scope,
+      request,
+      'reload',
+      snapResult.data.catalogueRevisionHex,
+    );
+    if (refreshedDirResult.error) return refreshedDirResult;
+    if (!mapSnapshotMatchesDirectory(refreshedDirResult.data, snapResult.data)) {
+      return {
+        data: null,
+        error: {
+          kind: 'mismatch',
+          message:
+            `Map snapshot revision (${snapResult.data.catalogueRevisionHex.slice(0, 12)}) ` +
+            `does not match refreshed directory revision (${refreshedDirResult.data.catalogueRevisionHex.slice(0, 12)})`,
+        },
+      };
+    }
+    return {
+      data: {
+        directory: refreshedDirResult.data,
+        snapshot: snapResult.data,
+        directoryRefreshed: true,
+      },
+      error: null,
+    };
+  }
 
   return {
     endpointUrl,
     loadCatalogueResult,
     loadFeedResult,
     loadCurrentResult,
+    loadMapDirectoryResult: (scope, request) => loadMapDirectoryResult(scope, request),
+    loadMapSnapshotResult,
+    loadSyncedMapSnapshot,
     async loadCatalogue(query, request) {
       return (await loadCatalogueResult(query, request)).data;
     },
@@ -442,6 +674,12 @@ export function createStationsClient(options: StationsClientOptions): StationsHt
     async loadCurrent(uid, request) {
       return (await loadCurrentResult(uid, request)).data;
     },
+    async loadMapDirectory(scope, request) {
+      return (await loadMapDirectoryResult(scope, request)).data;
+    },
+    async loadMapSnapshot(scope, request) {
+      return (await loadMapSnapshotResult(scope, request)).data;
+    },
   };
 }
 
@@ -455,13 +693,14 @@ export interface ViewportStationSnapshot {
   readonly feed: StationFeed | null;
   readonly geojson: StationFeatureCollection | null;
   readonly loading: boolean;
+  /** Monotonic receipt timestamp from `options.now` (defaults to `performance.now()`). */
   readonly updatedAtMs: number | null;
 }
 
 export interface ViewportStationStoreOptions {
   readonly client: StationsClient;
   readonly initialBounds?: Bounds;
-  readonly countries?: readonly RegionCode[];
+  readonly countries?: readonly CountryCode[];
   readonly vendors?: readonly StationVendor[];
   readonly categories?: readonly StationCategory[];
   readonly places?: readonly StationPlace[];
@@ -472,6 +711,8 @@ export interface ViewportStationStoreOptions {
   readonly history?: boolean;
   readonly catalogueByUid?: ReadonlyMap<string, CatalogueStation>;
   readonly timeoutMs?: number;
+  /** Monotonic clock for `updatedAtMs`. Defaults to `performance.now()`. */
+  readonly now?: () => number;
 }
 
 export interface ViewportStationStore {
@@ -484,6 +725,7 @@ export interface ViewportStationStore {
 export function createViewportStationStore(
   options: ViewportStationStoreOptions,
 ): ViewportStationStore {
+  const now = options.now ?? (() => performance.now());
   const listeners = new Set<() => void>();
   let snapshot: ViewportStationSnapshot = {
     bounds: options.initialBounds ? [...options.initialBounds] : null,
@@ -560,7 +802,7 @@ export function createViewportStationStore(
         feed: result.data,
         geojson: feedToGeoJson(result.data, options.catalogueByUid),
         loading: false,
-        updatedAtMs: Date.now(),
+        updatedAtMs: now(),
       });
     });
     active = { bounds, controller, promise };

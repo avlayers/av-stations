@@ -1,4 +1,6 @@
+import { distanceKm } from '@stations/geography';
 import type { CatalogueStation } from './catalogue.ts';
+import { MAX_ELEVATION_M } from './elevation.ts';
 
 /**
  * Landform from two DEM rings. The 1 km ring is the local shape. The 5 km
@@ -14,6 +16,8 @@ export type Landform = (typeof LANDFORMS)[number];
 export const TERRAIN_RADIUS_M = 1000;
 /** Surrounding terrain. A mountainside is judged against this, not sea level. */
 export const TERRAIN_CONTEXT_RADIUS_M = 5000;
+/** Maximum coordinate drift (250 m) before a cached terrain sample is invalidated. */
+export const TERRAIN_MAX_DRIFT_KM = 0.25;
 
 const FLAT_RANGE_M = 30;
 const FLAT_CONTEXT_SPAN_M = 80;
@@ -26,6 +30,9 @@ export interface TerrainSample {
   readonly landform: Landform;
   /** DEM elevation at the station. Fills `elevationM` only when the station has none. */
   readonly elevationM?: number;
+  /** Coordinates where this sample was computed; invalidates stale terrain when moved > 250 m. */
+  readonly latitude?: number;
+  readonly longitude?: number;
 }
 
 export function isLandform(value: unknown): value is Landform {
@@ -117,10 +124,28 @@ export function applyLandforms(
   byUid: Readonly<Record<string, TerrainSample>>,
 ): CatalogueStation[] {
   return stations.map(station => {
+    const isMarine =
+      station.category === 'marine' || (station.category == null && station.vendor === 'ndbc');
+    if (isMarine) {
+      return { ...station, landform: null, tpiM: null };
+    }
     const sample = byUid[station.uid];
     if (!sample) return { ...station, landform: null, tpiM: null };
+    if (sample.latitude !== undefined && sample.longitude !== undefined) {
+      const driftKm = distanceKm(station, {
+        latitude: sample.latitude,
+        longitude: sample.longitude,
+      });
+      if (!Number.isFinite(driftKm) || driftKm > TERRAIN_MAX_DRIFT_KM) {
+        return { ...station, landform: null, tpiM: null };
+      }
+    }
+    // Never backfill negative seafloor bathymetry or out-of-range DEM values.
     const elevationM =
-      station.elevationM === null && Number.isFinite(sample.elevationM)
+      station.elevationM === null &&
+      Number.isFinite(sample.elevationM) &&
+      sample.elevationM! >= 0 &&
+      sample.elevationM! <= MAX_ELEVATION_M
         ? Math.round(sample.elevationM!)
         : station.elevationM;
     return { ...station, landform: sample.landform, tpiM: sample.tpiM, elevationM };

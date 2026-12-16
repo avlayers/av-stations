@@ -12,21 +12,25 @@ import {
 import {
   createCatalogueIndex,
   createStationsClient,
-  createViewportStationStore,
   type CatalogueIndex,
 } from '@stations/client';
 import {
+  MAX_FUTURE_SKEW_MS,
+  STATION_SCHEMA_VERSION,
   compassDirection,
   defaultCategoryForVendor,
+  isCalm,
+  normalizeDegrees,
   pilotFreshness,
   pilotFreshnessThresholds,
   speedFromMps,
   type CatalogueStation,
-  type Station,
   type StationCategory,
+  type StationFeed,
   type StationVendor,
 } from '@stations/contracts';
-import type { Bounds, RegionCode } from '@stations/geography';
+import { normalizeLongitude, type Bounds, type RegionCode } from '@stations/geography';
+import { mergeExplorerLiveReading, type LiveReadingEntry } from './live-state.ts';
 
 setWorkerUrl('/dist/maplibre-gl-worker.js');
 
@@ -81,6 +85,10 @@ const CATEGORY_ORDER: Record<StationCategory, number> = {
   pws: 4,
 };
 
+const TABLE_ROW_LIMIT = 60;
+const POLL_BATCH_SIZE = 30;
+const FRESHNESS_TICK_MS = 30_000;
+
 const client = createStationsClient({ baseUrl: '/api/stations' });
 
 let catalogueIndex: CatalogueIndex | null = null;
@@ -89,7 +97,10 @@ let unitSystem: UnitSystem =
   (localStorage.getItem('stations-units') as UnitSystem | null) === 'metric'
     ? 'metric'
     : 'imperial';
-const liveReadingsByUid = new Map<string, Station>();
+const liveReadingsByUid = new Map<string, LiveReadingEntry>();
+const failedPollUids = new Set<string>();
+let stationPopup: Popup | null = null;
+let freshnessTimer: ReturnType<typeof setInterval> | null = null;
 
 const unitSelect = document.getElementById('unit-system') as HTMLSelectElement;
 const presetSelect = document.getElementById('preset-select') as HTMLSelectElement;
@@ -126,25 +137,33 @@ function formatDistance(distanceKm: number): string {
   return `${distanceKm.toFixed(1)} km`;
 }
 
-function formatWind(station: Station | undefined): string {
+function formatWind(entry: LiveReadingEntry | undefined): string {
+  const station = entry?.station;
   if (!station) return '—';
   if (station.status === 'unavailable') return `Unavailable (${station.reason})`;
   const { reading } = station;
+  const gustCalm = reading.windGustMps === null || isCalm(reading.windGustMps);
+  if (isCalm(reading.windAvgMps) && gustCalm) return 'Calm';
   const speedUnit = unitSystem === 'imperial' ? 'mph' : 'kmh';
   const unitLabel = unitSystem === 'imperial' ? 'mph' : 'km/h';
   const avg = Math.round(speedFromMps(reading.windAvgMps, speedUnit));
-  const gust =
-    reading.windGustMps !== null
-      ? `g${Math.round(speedFromMps(reading.windGustMps, speedUnit))}`
-      : '';
-  const dir =
-    reading.windDirectionDeg !== null
-      ? `${compassDirection(reading.windDirectionDeg)} (${Math.round(reading.windDirectionDeg)}°)`
-      : 'Calm';
+  const gustRounded =
+    reading.windGustMps !== null && reading.windGustMps > 0
+      ? Math.round(speedFromMps(reading.windGustMps, speedUnit))
+      : 0;
+  const gust = gustRounded > 0 ? `g${gustRounded}` : '';
+  let dir: string;
+  if (reading.windDirectionDeg === null) {
+    dir = 'Variable / dir unavailable';
+  } else {
+    const normalizedDeg = normalizeDegrees(Math.round(reading.windDirectionDeg));
+    dir = `${compassDirection(normalizedDeg)} (${normalizedDeg}°)`;
+  }
   return `${dir} · ${avg}${gust ? ` ${gust}` : ''} ${unitLabel}`;
 }
 
-function formatTemp(station: Station | undefined): string {
+function formatTemp(entry: LiveReadingEntry | undefined): string {
+  const station = entry?.station;
   if (!station || station.status === 'unavailable' || station.reading.temperatureC === null) {
     return '—';
   }
@@ -155,9 +174,20 @@ function formatTemp(station: Station | undefined): string {
   return `${c.toFixed(1)} °C`;
 }
 
-function formatRelativeAge(observedAt: string, nowMs = Date.now()): string {
-  const ageMs = Math.max(0, nowMs - Date.parse(observedAt));
-  const mins = Math.round(ageMs / 60_000);
+function anchoredObservationAgeMs(
+  observedAt: string,
+  servedAt: string,
+  receivedAtMs: number,
+  nowMs = performance.now(),
+): number {
+  const serverAgeMs = Date.parse(servedAt) - Date.parse(observedAt);
+  if (!Number.isFinite(serverAgeMs) || serverAgeMs < -MAX_FUTURE_SKEW_MS) return Infinity;
+  return Math.max(0, serverAgeMs) + Math.max(0, nowMs - receivedAtMs);
+}
+
+function formatRelativeAgeMs(ageMs: number): string {
+  if (!Number.isFinite(ageMs)) return 'unknown age';
+  const mins = Math.round(Math.max(0, ageMs) / 60_000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m ago`;
   const hours = Math.floor(mins / 60);
@@ -167,25 +197,74 @@ function formatRelativeAge(observedAt: string, nowMs = Date.now()): string {
 }
 
 function formatObservedWithFreshness(
-  live: Station | undefined,
+  entry: LiveReadingEntry | undefined,
   catalogueStation: CatalogueStation,
+  nowMs = performance.now(),
 ): string {
-  if (!live || live.status !== 'ok') return '—';
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
+  if (!entry || entry.station.status !== 'ok') return '—';
   const category = catalogueStation.category ?? defaultCategoryForVendor(catalogueStation.vendor);
   const status = pilotFreshness(
     {
-      observedAt: live.reading.observedAt,
-      servedAt: nowIso,
-      receivedAtMs: nowMs,
+      observedAt: entry.station.reading.observedAt,
+      servedAt: entry.servedAt,
+      receivedAtMs: entry.receivedAtMs,
       nowMs,
     },
-    live,
+    entry.station,
     category,
   );
   const label = status === 'live' ? 'Live' : status === 'aging' ? 'Aging' : 'Stale';
-  return `${label} · ${formatRelativeAge(live.reading.observedAt, nowMs)}`;
+  const ageMs = anchoredObservationAgeMs(
+    entry.station.reading.observedAt,
+    entry.servedAt,
+    entry.receivedAtMs,
+    nowMs,
+  );
+  return `${label} · ${formatRelativeAgeMs(ageMs)}`;
+}
+
+function renderObservedCell(
+  td: HTMLElement,
+  entry: LiveReadingEntry | undefined,
+  station: CatalogueStation,
+  nowMs: number,
+) {
+  const hasOk = entry?.station.status === 'ok';
+  const failed = entry?.refreshFailed || failedPollUids.has(station.uid);
+  if (hasOk) {
+    td.appendChild(document.createTextNode(formatObservedWithFreshness(entry, station, nowMs)));
+    if (failed) {
+      td.appendChild(document.createTextNode(' '));
+      const badge = document.createElement('span');
+      badge.className = 'badge badge-error';
+      badge.textContent = 'Refresh failed';
+      td.appendChild(badge);
+    }
+    return;
+  }
+  if (failed) {
+    const badge = document.createElement('span');
+    badge.className = 'badge badge-error';
+    badge.textContent = 'Refresh failed';
+    td.appendChild(badge);
+    return;
+  }
+  td.textContent = '—';
+}
+
+function buildStationPopupContent(name: string, vendor: string): HTMLElement {
+  const container = document.createElement('div');
+  const title = document.createElement('strong');
+  title.textContent = name;
+  container.appendChild(title);
+  if (vendor) {
+    container.appendChild(document.createElement('br'));
+    const subtitle = document.createElement('span');
+    subtitle.className = 'muted';
+    subtitle.textContent = vendor;
+    container.appendChild(subtitle);
+  }
+  return container;
 }
 
 function ensureRaster(
@@ -289,10 +368,18 @@ map.addControl({ onAdd: () => basemapControl(map), onRemove: () => undefined }, 
 
 function mapBoundsTuple(): Bounds {
   const b = map.getBounds();
-  const west = Math.max(-180, Math.min(180, b.getWest()));
+  const rawWest = b.getWest();
+  const rawEast = b.getEast();
   const south = Math.max(-90, Math.min(90, b.getSouth()));
-  const east = Math.max(-180, Math.min(180, b.getEast()));
-  const north = Math.max(-90, Math.min(90, b.getNorth()));
+  const north = Math.max(south, Math.min(90, b.getNorth()));
+  if (!Number.isFinite(rawWest) || !Number.isFinite(rawEast) || rawEast - rawWest >= 360) {
+    return [-180, south, 180, north];
+  }
+  const west = normalizeLongitude(rawWest);
+  let east = normalizeLongitude(rawEast);
+  if (east === -180 && rawEast > rawWest) {
+    east = 180;
+  }
   return [west, south, east, north];
 }
 
@@ -355,13 +442,23 @@ function updateMapSource() {
   const source = map.getSource('stations') as GeoJSONSource | undefined;
   if (!source) return;
   const stations = filteredCatalogueStations();
-  source.setData(catalogueIndex.toGeoJson(stations) as unknown as GeoJSON.FeatureCollection);
+  source.setData(
+    catalogueIndex.toGeoJson(stations) as unknown as Parameters<GeoJSONSource['setData']>[0],
+  );
 }
 
-function renderStationsTable() {
+function renderStationsTable(nowMs = performance.now()) {
   const visible = stationsInCurrentView();
-  const top = visible.slice(0, 60);
-  viewportStatusEl.textContent = `${visible.length.toLocaleString()} stations in map view · showing top ${top.length}`;
+  const top = visible.slice(0, TABLE_ROW_LIMIT);
+  const polledInView = visible.reduce(
+    (count, station) => count + (liveReadingsByUid.has(station.uid) ? 1 : 0),
+    0,
+  );
+  const pollSummary =
+    polledInView > 0
+      ? ` · Polled ${polledInView.toLocaleString()} of ${visible.length.toLocaleString()} in view`
+      : '';
+  viewportStatusEl.textContent = `${visible.length.toLocaleString()} stations in map view · showing top ${top.length}${pollSummary}`;
 
   tableBody.replaceChildren();
   for (const station of top) {
@@ -401,7 +498,7 @@ function renderStationsTable() {
     tempTd.textContent = formatTemp(live);
 
     const obsTd = document.createElement('td');
-    obsTd.textContent = formatObservedWithFreshness(live, station);
+    renderObservedCell(obsTd, live, station, nowMs);
 
     tr.append(nameTd, vendorTd, catTd, elevTd, launchTd, windTd, tempTd, obsTd);
     tableBody.appendChild(tr);
@@ -416,6 +513,76 @@ function setDlEntries(dl: HTMLElement, entries: readonly [string, string][]) {
     const dd = document.createElement('dd');
     dd.textContent = value;
     dl.append(dt, dd);
+  }
+}
+
+function primaryFactsForStation(station: CatalogueStation): [string, string][] {
+  const facts: [string, string][] = [
+    ['Coordinates', `${station.latitude.toFixed(4)}°, ${station.longitude.toFixed(4)}°`],
+    ['Elevation (MSL)', formatElevation(station.elevationM)],
+    ['Category / Network', `${station.category ?? defaultCategoryForVendor(station.vendor)} · ${station.vendor}`],
+  ];
+  if (station.launchContext) {
+    facts.push([
+      'Nearest launch',
+      `${station.launchContext.nearestLaunchName} · ${formatDistance(station.launchContext.distanceKm)} (${station.launchContext.bearingDeg}°)`,
+    ]);
+  }
+  return facts;
+}
+
+function renderSelectedStationMeta(
+  station: CatalogueStation,
+  entry: LiveReadingEntry | undefined,
+  nowMs = performance.now(),
+) {
+  const facts = primaryFactsForStation(station);
+  if (entry?.station.status === 'ok') {
+    const freshnessSummary = formatObservedWithFreshness(entry, station, nowMs);
+    facts.push([
+      'Pilot freshness',
+      entry.refreshFailed ? `${freshnessSummary} · Refresh failed` : freshnessSummary,
+    ]);
+  }
+  setDlEntries(stationMetaDl, facts);
+}
+
+function renderSelectedStationCard(
+  station: CatalogueStation,
+  entry: LiveReadingEntry,
+  nowMs = performance.now(),
+) {
+  renderSelectedStationMeta(station, entry, nowMs);
+  const feed: StationFeed = {
+    schemaVersion: STATION_SCHEMA_VERSION,
+    servedAt: entry.servedAt,
+    primaryStationId: entry.station.id,
+    stations: [entry.station],
+  };
+
+  liveCardMount.replaceChildren();
+  const feedEl = document.createElement('meteo-station-feed') as StationFeedElement;
+  feedEl.feed = feed;
+  feedEl.receivedAtMs = Date.now() - Math.max(0, nowMs - entry.receivedAtMs);
+  feedEl.thresholds =
+    unitSystem === 'imperial'
+      ? { unit: 'mph', values: [8, 15, 22] }
+      : { unit: 'kmh', values: [12, 24, 35] };
+  if (station.declaredFavorableDirections?.length) {
+    feedEl.favorableDirections = station.declaredFavorableDirections.map(arc => ({ ...arc }));
+  }
+
+  const cardEl = document.createElement('meteo-station-card');
+  cardEl.setAttribute('station', station.uid);
+  feedEl.appendChild(cardEl);
+  liveCardMount.appendChild(feedEl);
+}
+
+function markRefreshFailed(uid: string) {
+  failedPollUids.add(uid);
+  const existing = liveReadingsByUid.get(uid);
+  if (existing) {
+    liveReadingsByUid.set(uid, { ...existing, refreshFailed: true });
   }
 }
 
@@ -437,18 +604,7 @@ async function selectStation(uid: string, panToStation = false) {
   stationTitleEl.textContent = station.name;
   stationSubtitleEl.textContent = `${station.uid} · ${station.country ?? 'Region'} ${station.region ? `(${station.region})` : ''}`;
 
-  const primaryFacts: [string, string][] = [
-    ['Coordinates', `${station.latitude.toFixed(4)}°, ${station.longitude.toFixed(4)}°`],
-    ['Elevation (MSL)', formatElevation(station.elevationM)],
-    ['Category / Network', `${station.category ?? defaultCategoryForVendor(station.vendor)} · ${station.vendor}`],
-  ];
-  if (station.launchContext) {
-    primaryFacts.push([
-      'Nearest launch',
-      `${station.launchContext.nearestLaunchName} · ${formatDistance(station.launchContext.distanceKm)} (${station.launchContext.bearingDeg}°)`,
-    ]);
-  }
-  setDlEntries(stationMetaDl, primaryFacts);
+  renderSelectedStationMeta(station, liveReadingsByUid.get(station.uid));
 
   const capList = Object.entries(station.capabilities)
     .filter(([, enabled]) => Boolean(enabled))
@@ -473,64 +629,155 @@ async function selectStation(uid: string, panToStation = false) {
 
   liveCardMount.textContent = 'Fetching live observation…';
   const result = await client.loadFeedResult({ ids: [station.uid] });
+  const receivedAtMs = performance.now();
   if (selectedStationUid !== station.uid) return;
 
   if (result.error || !result.data) {
+    markRefreshFailed(station.uid);
+    renderStationsTable(receivedAtMs);
+    renderSelectedStationMeta(station, liveReadingsByUid.get(station.uid), receivedAtMs);
     liveCardMount.textContent = result.error?.message ?? 'Live feed unavailable.';
     return;
   }
 
   const loadedStation = result.data.stations[0];
   if (loadedStation) {
-    liveReadingsByUid.set(station.uid, loadedStation);
-    renderStationsTable();
-    if (loadedStation.status === 'ok') {
-      const freshnessSummary = formatObservedWithFreshness(loadedStation, station);
-      setDlEntries(stationMetaDl, [...primaryFacts, ['Pilot freshness', freshnessSummary]]);
+    const merged = mergeExplorerLiveReading(liveReadingsByUid.get(station.uid), {
+      station: loadedStation,
+      servedAt: result.data.servedAt,
+      receivedAtMs,
+      refreshFailed: false,
+    });
+    failedPollUids.delete(station.uid);
+    if (merged) {
+      liveReadingsByUid.set(station.uid, merged);
+      renderStationsTable(receivedAtMs);
+      renderSelectedStationCard(station, merged, receivedAtMs);
+    } else {
+      liveReadingsByUid.delete(station.uid);
+      renderStationsTable(receivedAtMs);
+      renderSelectedStationMeta(station, undefined, receivedAtMs);
+      liveCardMount.textContent = 'Live observation rejected (invalid timestamp).';
     }
   }
-
-  liveCardMount.replaceChildren();
-  const feedEl = document.createElement('meteo-station-feed') as StationFeedElement;
-  feedEl.feed = result.data;
-  feedEl.receivedAtMs = Date.now();
-  feedEl.thresholds =
-    unitSystem === 'imperial'
-      ? { unit: 'mph', values: [8, 15, 22] }
-      : { unit: 'kmh', values: [12, 24, 35] };
-  if (station.declaredFavorableDirections?.length) {
-    feedEl.favorableDirections = station.declaredFavorableDirections.map(arc => ({ ...arc }));
-  }
-
-  const cardEl = document.createElement('meteo-station-card');
-  cardEl.setAttribute('station', station.uid);
-  feedEl.appendChild(cardEl);
-  liveCardMount.appendChild(feedEl);
 }
 
 async function pollVisibleStations() {
   if (!catalogueIndex) return;
-  const candidates = stationsInCurrentView().slice(0, 20);
+  const visible = stationsInCurrentView();
+  const candidates = visible.slice(0, TABLE_ROW_LIMIT);
   if (candidates.length === 0) return;
+
+  const batches: CatalogueStation[][] = [];
+  for (let offset = 0; offset < candidates.length; offset += POLL_BATCH_SIZE) {
+    batches.push(candidates.slice(offset, offset + POLL_BATCH_SIZE));
+  }
 
   pollViewportBtn.disabled = true;
   pollViewportBtn.textContent = `Polling ${candidates.length} stations…`;
   try {
-    const result = await client.loadFeedResult({
-      ids: candidates.map(s => s.uid),
-    });
-    if (result.data) {
-      for (const st of result.data.stations) {
-        liveReadingsByUid.set(st.id, st);
+    const batchResults = await Promise.all(
+      batches.map(async batch => {
+        const result = await client.loadFeedResult({
+          ids: batch.map(s => s.uid),
+          limit: batch.length,
+          history: false,
+        });
+        return { batch, result, receivedAtMs: performance.now() };
+      }),
+    );
+
+    const errors: string[] = [];
+    let polledCount = 0;
+    for (const { batch, result, receivedAtMs } of batchResults) {
+      if (result.error || !result.data) {
+        errors.push(result.error?.message ?? 'Live feed request failed');
+        for (const station of batch) {
+          markRefreshFailed(station.uid);
+        }
+        continue;
       }
-      renderStationsTable();
-      if (selectedStationUid && liveReadingsByUid.has(selectedStationUid)) {
-        await selectStation(selectedStationUid, false);
+      const returnedIds = new Set<string>();
+      for (const st of result.data.stations) {
+        returnedIds.add(st.id);
+        failedPollUids.delete(st.id);
+        const merged = mergeExplorerLiveReading(liveReadingsByUid.get(st.id), {
+          station: st,
+          servedAt: result.data.servedAt,
+          receivedAtMs,
+          refreshFailed: false,
+        });
+        if (merged) {
+          liveReadingsByUid.set(st.id, merged);
+          polledCount += 1;
+        } else {
+          liveReadingsByUid.delete(st.id);
+        }
+      }
+      for (const station of batch) {
+        if (!returnedIds.has(station.uid)) {
+          markRefreshFailed(station.uid);
+        }
+      }
+    }
+
+    if (errors.length > 0) {
+      noticeEl.textContent =
+        polledCount > 0
+          ? `Partial live refresh (${polledCount.toLocaleString()} of ${visible.length.toLocaleString()} in view): ${errors[0]}`
+          : `Live poll failed: ${errors[0]}`;
+      noticeEl.hidden = false;
+    } else {
+      noticeEl.textContent = '';
+      noticeEl.hidden = true;
+    }
+
+    const nowMs = performance.now();
+    renderStationsTable(nowMs);
+    if (selectedStationUid) {
+      const selectedCat = catalogueIndex.byUid(selectedStationUid);
+      const selectedEntry = liveReadingsByUid.get(selectedStationUid);
+      if (selectedCat && selectedEntry) {
+        if (selectedEntry.refreshFailed) {
+          renderSelectedStationMeta(selectedCat, selectedEntry, nowMs);
+        } else {
+          renderSelectedStationCard(selectedCat, selectedEntry, nowMs);
+        }
       }
     }
   } finally {
     pollViewportBtn.disabled = false;
     pollViewportBtn.textContent = 'Poll live in view';
+  }
+}
+
+function refreshDisplayedAges() {
+  if (liveReadingsByUid.size === 0) return;
+  const nowMs = performance.now();
+  renderStationsTable(nowMs);
+  if (selectedStationUid && catalogueIndex) {
+    const selectedCat = catalogueIndex.byUid(selectedStationUid);
+    const selectedEntry = liveReadingsByUid.get(selectedStationUid);
+    if (selectedCat && selectedEntry) {
+      renderSelectedStationMeta(selectedCat, selectedEntry, nowMs);
+    }
+  }
+}
+
+function stopFreshnessTimer() {
+  if (freshnessTimer !== null) {
+    clearInterval(freshnessTimer);
+    freshnessTimer = null;
+  }
+}
+
+function syncFreshnessTimer() {
+  if (document.visibilityState === 'hidden') {
+    stopFreshnessTimer();
+    return;
+  }
+  if (freshnessTimer === null) {
+    freshnessTimer = setInterval(refreshDisplayedAges, FRESHNESS_TICK_MS);
   }
 }
 
@@ -583,10 +830,16 @@ map.on('load', async () => {
       void selectStation(uid, false);
       if (feature?.geometry.type === 'Point') {
         const [lon, lat] = feature.geometry.coordinates as [number, number];
-        new Popup({ offset: 10, closeButton: false })
+        if (!stationPopup) {
+          stationPopup = new Popup({ offset: 10, closeButton: false });
+        }
+        stationPopup
           .setLngLat([lon, lat])
-          .setHTML(
-            `<strong>${String(feature.properties?.name ?? uid)}</strong><br/><span class="muted">${String(feature.properties?.vendor ?? '')}</span>`,
+          .setDOMContent(
+            buildStationPopupContent(
+              String(feature.properties?.name ?? uid),
+              String(feature.properties?.vendor ?? ''),
+            ),
           )
           .addTo(map);
       }
@@ -638,21 +891,6 @@ map.on('load', async () => {
   if (initialStation) {
     void selectStation(initialStation.uid, false);
   }
-
-  // Also wire a viewport store for automatic GeoJSON feed conversions when requested
-  const viewportStore = createViewportStationStore({
-    client,
-    catalogueByUid: catalogueIndex.byUidMap,
-  });
-  viewportStore.subscribe(() => {
-    const snap = viewportStore.getSnapshot();
-    if (snap.feed) {
-      for (const st of snap.feed.stations) {
-        liveReadingsByUid.set(st.id, st);
-      }
-      renderStationsTable();
-    }
-  });
 });
 
 presetSelect.addEventListener('change', () => {
@@ -684,11 +922,25 @@ unitSelect.addEventListener('change', () => {
   unitSystem = unitSelect.value === 'metric' ? 'metric' : 'imperial';
   localStorage.setItem('stations-units', unitSystem);
   renderStationsTable();
-  if (selectedStationUid) {
-    void selectStation(selectedStationUid, false);
+  if (selectedStationUid && catalogueIndex) {
+    const selectedCat = catalogueIndex.byUid(selectedStationUid);
+    const selectedEntry = liveReadingsByUid.get(selectedStationUid);
+    if (selectedCat && selectedEntry) {
+      renderSelectedStationCard(selectedCat, selectedEntry);
+    } else if (selectedCat) {
+      void selectStation(selectedStationUid, false);
+    }
   }
 });
 
 pollViewportBtn.addEventListener('click', () => {
   void pollVisibleStations();
 });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') {
+    refreshDisplayedAges();
+  }
+  syncFreshnessTimer();
+});
+syncFreshnessTimer();
