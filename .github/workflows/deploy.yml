@@ -52,7 +52,6 @@ jobs:
           TEMPEST_TOKEN: ${{ secrets.TEMPEST_TOKEN }}
           WU_API_KEY: ${{ secrets.WU_API_KEY }}
           SYNOPTIC_TOKEN: ${{ secrets.SYNOPTIC_TOKEN }}
-          SYNOPTIC_API_KEY: ${{ secrets.SYNOPTIC_API_KEY }}
           ECOWITT_APP_KEY: ${{ secrets.ECOWITT_APP_KEY }}
           ECOWITT_API_KEY: ${{ secrets.ECOWITT_API_KEY }}
           AMBIENT_API_KEY: ${{ secrets.AMBIENT_API_KEY }}

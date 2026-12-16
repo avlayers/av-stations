@@ -186,7 +186,7 @@ test('putObjectArgs passes --content-encoding only when the artifact declares on
   assert.equal(plain.at(-1), '--local');
 });
 
-test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and gates pruning on allowDelete', () => {
+test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY env and prunes it from the Worker without allowDelete', () => {
   assert.throws(
     () => validateWorkerSecretEnv({ SYNOPTIC_TOKEN: 'tok', SYNOPTIC_API_KEY: 'legacy-key' }),
     /Ambiguous Synoptic credentials/,
@@ -195,23 +195,14 @@ test('worker secret sync rejects ambiguous or deprecated SYNOPTIC_API_KEY and ga
     () => validateWorkerSecretEnv({ SYNOPTIC_API_KEY: 'legacy-key' }),
     /Deprecated SYNOPTIC_API_KEY/,
   );
-  const blocked = planWorkerSecrets(
+  const pruned = planWorkerSecrets(
     ['SYNOPTIC_TOKEN'],
     { SYNOPTIC_TOKEN: 'pre-provisioned-token' },
     ['SYNOPTIC_TOKEN', 'SYNOPTIC_API_KEY'],
   );
-  assert.deepEqual(blocked.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token' });
-  assert.deepEqual(blocked.removed, []);
-  assert.deepEqual(blocked.blockedRemovals, ['SYNOPTIC_API_KEY']);
-
-  const allowed = planWorkerSecrets(
-    ['SYNOPTIC_TOKEN'],
-    { SYNOPTIC_TOKEN: 'pre-provisioned-token' },
-    ['SYNOPTIC_TOKEN', 'SYNOPTIC_API_KEY'],
-    { allowDelete: true },
-  );
-  assert.deepEqual(allowed.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token', SYNOPTIC_API_KEY: null });
-  assert.deepEqual(allowed.removed, ['SYNOPTIC_API_KEY']);
+  assert.deepEqual(pruned.patch, { SYNOPTIC_TOKEN: 'pre-provisioned-token', SYNOPTIC_API_KEY: null });
+  assert.deepEqual(pruned.removed, ['SYNOPTIC_API_KEY']);
+  assert.deepEqual(pruned.blockedRemovals, []);
 });
 
 test('checkpoint sync isolates failed runs under checkpoints/runs/<runId>.tar.gz and refuses to overwrite last-good', t => {

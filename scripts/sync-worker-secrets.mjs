@@ -37,9 +37,10 @@ export function validateWorkerSecretEnv(env) {
 
 /**
  * Decides the merge patch for `wrangler secret bulk`; `null` removes a secret.
- * Omitted or deprecated secrets that still exist on the Worker are only added
- * as `null` deletions when `allowDelete` is explicitly true; otherwise they are
+ * Omitted provider secrets that still exist on the Worker are only added as
+ * `null` deletions when `allowDelete` is explicitly true; otherwise they are
  * recorded in `blockedRemovals` so callers can refuse unflagged deletions.
+ * Deprecated secrets still on the Worker are always deleted.
  */
 export function planWorkerSecrets(names, env, existing, options = {}) {
   const normalizedOptions = Array.isArray(options)
@@ -77,14 +78,11 @@ export function planWorkerSecrets(names, env, existing, options = {}) {
       absent.push(name);
     }
   }
+  // Deprecated names are never read by the Worker, so removing them cannot take a live key away.
   for (const deprecated of deprecatedNames) {
     if (!names.includes(deprecated) && existingSet.has(deprecated)) {
-      if (allowDelete) {
-        patch[deprecated] = null;
-        removed.push(deprecated);
-      } else {
-        blockedRemovals.push(deprecated);
-      }
+      patch[deprecated] = null;
+      removed.push(deprecated);
     }
   }
   return { patch, added, updated, set, removed, blockedRemovals, absent };
