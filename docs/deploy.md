@@ -32,7 +32,7 @@ TypeScript directly, which needs Node 24.
 |--------|----------|---------|
 | `CLOUDFLARE_API_TOKEN` | yes | deploy, secret sync, catalogue and checkpoint upload |
 | `CLOUDFLARE_ACCOUNT_ID` | yes | Wrangler account selection |
-| `SYNOPTIC_API_KEY`, `SYNOPTIC_TOKEN`, `WU_API_KEY` | per network | mirrored to the Worker; used by the scheduled crawl |
+| `SYNOPTIC_TOKEN`, `WU_API_KEY` | per network | mirrored to the Worker; used by the scheduled crawl |
 | `HOLFUY_API_KEY`, `TEMPEST_TOKEN`, `ECOWITT_APP_KEY`, `ECOWITT_API_KEY`, `AMBIENT_API_KEY`, `AMBIENT_APP_KEY` | per network | mirrored to the Worker; used by the scheduled crawl |
 
 Provider names are the keys of `PROVIDER_SECRET_FIELDS` in
@@ -49,7 +49,9 @@ Every push to `main` (or a manual **Deploy** run) does, in order:
 2. `deploy` — `pnpm build`, then `cloudflare/wrangler-action@v4` runs
    `wrangler deploy` with the token and account ID.
 3. Secret sync — `node scripts/sync-worker-secrets.mjs` mirrors the provider
-   secrets onto the Worker in one atomic `wrangler secret bulk`.
+   secrets onto the Worker in one atomic `wrangler secret bulk`. Deprecated
+   names (`SYNOPTIC_API_KEY`) still on the Worker are deleted; any other
+   removal needs `--allow-delete`.
 
 The job uses the GitHub environment `production` (created on first run; add
 protection rules there if you want approvals) and a concurrency group so
