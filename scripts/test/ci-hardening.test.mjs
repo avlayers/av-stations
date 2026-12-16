@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -97,10 +97,15 @@ test('GitHub Actions workflows harden checkout credentials, deploy ordering/path
   const workflowsDir = resolve(root, '.github/workflows');
   const readWorkflow = name => readFileSync(resolve(workflowsDir, name), 'utf8');
 
+  // Every action is pinned by commit SHA.
+  for (const file of readdirSync(workflowsDir)) {
+    for (const [, ref] of readWorkflow(file).matchAll(/uses:\s*[\w.-]+\/[\w./-]+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/, `${file}: pin ${ref} by commit SHA`);
+  }
+
   // Every actions/checkout across all workflows sets persist-credentials: false.
   for (const file of ['ci.yml', 'deploy.yml', 'catalogue.yml', 'windy-plugin.yml', 'probe-worker.yml']) {
     const content = readWorkflow(file);
-    const checkoutMatches = [...content.matchAll(/uses:\s*actions\/checkout@v\d+/g)];
+    const checkoutMatches = [...content.matchAll(/uses:\s*actions\/checkout@[0-9a-f]{40}\b/g)];
     assert.ok(checkoutMatches.length > 0, `${file} should use actions/checkout`);
     const persistMatches = [...content.matchAll(/persist-credentials:\s*false/g)];
     assert.equal(
@@ -116,7 +121,7 @@ test('GitHub Actions workflows harden checkout credentials, deploy ordering/path
     assert.ok(deployYml.includes(ignored), `deploy.yml paths-ignore missing ${ignored}`);
   }
   const syncIdx = deployYml.indexOf('scripts/sync-worker-secrets.mjs');
-  const wranglerIdx = deployYml.indexOf('cloudflare/wrangler-action@v4');
+  const wranglerIdx = deployYml.indexOf('cloudflare/wrangler-action@');
   const probeIdx = deployYml.indexOf('scripts/probe-deployed-worker.mjs');
   assert.ok(syncIdx > 0 && wranglerIdx > syncIdx, 'deploy.yml must sync secrets before deploying the Worker');
   assert.ok(probeIdx > wranglerIdx, 'deploy.yml must run post-deploy synthetic probe after deploying the Worker');
@@ -128,7 +133,7 @@ test('GitHub Actions workflows harden checkout credentials, deploy ordering/path
   assert.doesNotMatch(windyYml, /echo\s+"\{\\"repositoryName/);
   assert.match(windyYml, /--exclude='\*\.map'/);
   assert.match(windyYml, /startswith\("workspace:"\)/);
-  assert.match(windyYml, /actions\/upload-artifact@v4/);
+  assert.match(windyYml, /actions\/upload-artifact@[0-9a-f]{40} # v4\./);
   assert.match(windyYml, /scripts\/probe-deployed-worker\.mjs[\s\S]*--origin https:\/\/www\.windy\.com[\s\S]*--catalogue-only/);
 
   // probe-worker.yml: scheduled + manual synthetic canary probe.
