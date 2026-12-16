@@ -76,9 +76,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RUN_ID: ${{ inputs.run_id }}
         run: |
-          if [ -n "${{ inputs.run_id }}" ]; then
-            node scripts/sync-crawl-checkpoints.mjs --restore --run-id "${{ inputs.run_id }}"
+          [[ "$RUN_ID" =~ ^[0-9]*$ ]] || { echo "Invalid run_id: expected digits only" >&2; exit 1; }
+          if [ -n "$RUN_ID" ]; then
+            node scripts/sync-crawl-checkpoints.mjs --restore --run-id "$RUN_ID"
           else
             node scripts/sync-crawl-checkpoints.mjs --restore
           fi
