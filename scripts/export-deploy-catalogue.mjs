@@ -266,25 +266,41 @@ export function computeRevisionId(generatedAt, artifacts) {
   return `${stamp}-${hash.digest('hex').slice(0, 12)}`;
 }
 
+const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
+
+/**
+ * `wrangler r2 object get` reads through the Cloudflare API, whose fetch undoes
+ * `Content-Encoding: gzip`, so a gzip object can come back decompressed. Compare
+ * gzip artifacts by their decompressed bytes, whichever form arrives.
+ */
+function decodedBytes(artifact, bytes) {
+  if (artifact.contentEncoding !== 'gzip') return bytes;
+  return bytes.subarray(0, 2).equals(GZIP_MAGIC) ? gunzipSync(bytes) : bytes;
+}
+
 export function verifyUploadedArtifact(artifact, downloadedBytes, expectedGeneratedAt, expectedLiveStations) {
   if (!Buffer.isBuffer(downloadedBytes) || downloadedBytes.byteLength === 0) {
     throw new Error(`Uploaded artifact "${artifact.kind}" is missing or empty`);
   }
   const expectedBytes = artifact.bytes ?? Buffer.from(artifact.text, 'utf8');
-  if (sha256Hex(downloadedBytes) !== sha256Hex(expectedBytes)) {
+  let decoded;
+  try {
+    decoded = decodedBytes(artifact, downloadedBytes);
+  } catch {
+    throw new Error(`Uploaded artifact "${artifact.kind}" failed SHA-256 verification`);
+  }
+  if (sha256Hex(decoded) !== sha256Hex(decodedBytes(artifact, expectedBytes))) {
     throw new Error(`Uploaded artifact "${artifact.kind}" failed SHA-256 verification`);
   }
   if (artifact.kind === 'live') {
-    const raw = gunzipSync(downloadedBytes).toString('utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(decoded.toString('utf8'));
     if (parsed.generatedAt !== expectedGeneratedAt || !Array.isArray(parsed.stations) || parsed.stations.length !== expectedLiveStations) {
       throw new Error('Uploaded artifact "live" failed decompressed content verification');
     }
     return;
   }
   if (artifact.kind === 'liveGeojson') {
-    const raw = gunzipSync(downloadedBytes).toString('utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(decoded.toString('utf8'));
     if (
       parsed.type !== 'FeatureCollection' ||
       parsed.generatedAt !== expectedGeneratedAt ||
@@ -296,15 +312,14 @@ export function verifyUploadedArtifact(artifact, downloadedBytes, expectedGenera
     return;
   }
   if (artifact.kind === 'mapDirectory' || artifact.kind === 'mapDirectoryAll') {
-    const raw = gunzipSync(downloadedBytes);
-    const parsed = decodeMapDirectory(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+    const parsed = decodeMapDirectory(new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength));
     const expectedScope = artifact.kind === 'mapDirectoryAll' ? 'all' : 'default';
     if (parsed.scope !== expectedScope || parsed.generatedAt !== expectedGeneratedAt) {
       throw new Error(`Uploaded artifact "${artifact.kind}" failed binary directory verification`);
     }
     return;
   }
-  const parsed = JSON.parse(downloadedBytes.toString('utf8'));
+  const parsed = JSON.parse(decoded.toString('utf8'));
   if (parsed.generatedAt !== expectedGeneratedAt) {
     throw new Error(`Uploaded artifact "${artifact.kind}" generatedAt mismatch`);
   }

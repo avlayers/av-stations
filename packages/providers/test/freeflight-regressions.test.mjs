@@ -213,10 +213,12 @@ test('nearby or mismatched stations cannot satisfy a requested reading', async (
 
 test('Winds.mobi history honors the requested duration', async () => {
   let duration;
+  const paths = [];
   const result = await loadWindsMobiStation({ station: station('windsmobi') }, {
     historyHours: 2,
     environment: environment(async input => {
       const url = new URL(input);
+      paths.push(url.pathname);
       if (url.pathname.includes('/historic/')) {
         duration = url.searchParams.get('duration');
         return new Response(JSON.stringify([wm.last]));
@@ -226,6 +228,9 @@ test('Winds.mobi history honors the requested duration', async () => {
   });
   assert.equal(result.status, 'ok');
   assert.equal(duration, '7200');
+  // The API 307s slashless station paths and the transport does not follow redirects.
+  assert.ok(paths.every(path => path.endsWith('/')), paths.join(', '));
+  assert.equal(paths.length, 2);
 });
 
 test('WindNerd discovery reads standard split SSE INIT frames and closes streams', async () => {

@@ -411,13 +411,21 @@ test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elev
         {
           id: 'ECCC2',
           geometry: { type: 'Point', coordinates: [-115.5, 51.2, 1400] },
-          properties: { iata_id: 'YBA', name: 'Banff Good Elev', elevation: 1400 },
+          properties: { iata_id: 'YBA', name: 'Banff Good Elev', elevation: 1400, province_territory: 'AB' },
+        },
+        {
+          id: 'ECCC3',
+          geometry: { type: 'Point', coordinates: [-79.78, 44.23, 253] },
+          properties: { iata_id: 'CT01', name: 'Test Site', elevation: 253, province_territory: ' ' },
         },
       ],
     }),
   );
   assert.equal(ecccStations.find(s => s.nativeId === 'YVR')?.elevationM, null);
   assert.equal(ecccStations.find(s => s.nativeId === 'YBA')?.elevationM, 1400);
+  assert.equal(ecccStations.find(s => s.nativeId === 'YBA')?.region, 'AB');
+  // A blank province must become null, not an empty string that fails the catalogue schema.
+  assert.equal(ecccStations.find(s => s.nativeId === 'CT01')?.region, null);
 
   const nowMs = Date.parse('2026-10-26T12:00:00Z');
   const zephyrStations = parseZephyrStations(

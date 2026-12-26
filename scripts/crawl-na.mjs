@@ -308,13 +308,21 @@ export async function verifyDiscoveredStations(
     environment,
   });
   const failedIds = new Set();
+  // Failures that could be a vendor-wide outage. A contract_break is any other
+  // failure: usually the upstream answered for that station with no usable
+  // wind (offline sensor, empty records), but also an unparseable page or our
+  // own parser bug. It counts as a per-station verdict only when another
+  // sampled station returned a fresh reading.
+  const outageIds = new Set();
   const staleIds = new Set();
   const notConfiguredIds = new Set();
   for (const st of feed.stations) {
-    if (st.status === 'not_configured') {
+    // A station without credentials is unavailable with reason not_configured.
+    if (st.reason === 'not_configured') {
       notConfiguredIds.add(st.id);
     } else if (st.status !== 'ok' || !st.reading) {
       failedIds.add(st.id);
+      if (st.reason !== 'contract_break') outageIds.add(st.id);
     } else if (!isRecentObservation(st.reading.observedAt, nowMs)) {
       staleIds.add(st.id);
     }
@@ -329,9 +337,11 @@ export async function verifyDiscoveredStations(
       inconclusive: false,
     };
   }
+  const freshCount = verifiableCount - failedIds.size - staleIds.size;
+  const countedFailures = freshCount > 0 ? outageIds.size : failedIds.size;
   const inconclusive =
     failedIds.size === verifiableCount ||
-    (verifiableCount >= 4 && failedIds.size / verifiableCount >= 0.5);
+    (verifiableCount >= 4 && countedFailures / verifiableCount >= 0.5);
   if (inconclusive) {
     return {
       stations: discovered,

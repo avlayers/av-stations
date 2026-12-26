@@ -90,6 +90,7 @@ export const NEW_ZEALAND_WMO_SYNOP_STATIONS: readonly WmoNzStationMeta[] = [
 export const loadWmoNzStation = createOgimetSynopLoader({
   vendor: 'wmo_nz',
   sourceLabel: 'New Zealand WMO SYNOP (Ogimet)',
+  stateQuery: 'New Zealand',
   cacheTtlSeconds: 900,
 });
 

@@ -382,11 +382,44 @@ test('production stratified verification replaces the 40-row cliff and protects 
   assert.equal(outage.totalStations, 50);
   assert.equal(readFileSync(join(options.cache, checkpointFile), 'utf8'), savedGood);
 
-  // Unconfigured stations (status === 'not_configured') do not trip inconclusive/partial and are not pruned.
+  // Stations the upstream answers for with no usable wind (contract_break) are
+  // dead, not an outage: a mostly-dead sample prunes them instead of going partial.
+  const mostlyDead = await crawlCatalogue({
+    ...options,
+    loadFeed: async ({ stations }) => ({
+      stations: stations.map((cfg, idx) => idx < 3
+        ? { id: cfg.id, status: 'ok', reading: { observedAt: '2026-10-26T11:55:00Z', windAvgMps: 5 } }
+        : { id: cfg.id, status: 'unavailable', reason: idx === 3 ? 'upstream_error' : 'contract_break', reading: null }),
+    }),
+  });
+  assert.equal(mostlyDead.vendorRuns.windnerd.status, 'ok');
+  assert.equal(mostlyDead.totalStations, 43);
+  // A whole sample of contract breaks still reads as a format change, not 10 dead stations.
+  const allBroken = await crawlCatalogue({
+    ...options,
+    loadFeed: async ({ stations }) => ({
+      stations: stations.map(cfg => ({ id: cfg.id, status: 'unavailable', reason: 'contract_break', reading: null })),
+    }),
+  });
+  assert.equal(allBroken.vendorRuns.windnerd.status, 'partial');
+  assert.equal(allBroken.totalStations, 50);
+  // Without one fresh reading, contract breaks still count toward an outage.
+  const staleAndBroken = await crawlCatalogue({
+    ...options,
+    loadFeed: async ({ stations }) => ({
+      stations: stations.map((cfg, idx) => idx === 0
+        ? { id: cfg.id, status: 'ok', reading: { observedAt: '2020-01-01T00:00:00Z', windAvgMps: 5 } }
+        : { id: cfg.id, status: 'unavailable', reason: 'contract_break', reading: null }),
+    }),
+  });
+  assert.equal(staleAndBroken.vendorRuns.windnerd.status, 'partial');
+  assert.equal(staleAndBroken.totalStations, 50);
+
+  // Unconfigured stations (reason not_configured, as the feed reports them) do not trip inconclusive/partial and are not pruned.
   const unconfigured = await crawlCatalogue({
     ...options,
     loadFeed: async ({ stations }) => ({
-      stations: stations.map(cfg => ({ id: cfg.id, status: 'not_configured', reading: null })),
+      stations: stations.map(cfg => ({ id: cfg.id, status: 'unavailable', reason: 'not_configured', reading: null })),
     }),
   });
   assert.equal(unconfigured.vendorRuns.windnerd.status, 'ok');
