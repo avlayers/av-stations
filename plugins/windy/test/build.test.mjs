@@ -20,7 +20,7 @@ async function configFor(value) {
 }
 
 test('build requires a credential-free HTTPS API base', async () => {
-  for (const value of [undefined, '', 'not a url', 'http://localhost:4331/api/stations', 'https://user:pass@example.test/api', 'https://example.test/api?token=demo', 'https://example.test/api#fragment']) {
+  for (const value of [undefined, '', 'not a url', 'http://localhost:4331/api/stations', 'https://user:pass@example.test/api', 'https://example.test/api?token=demo', 'https://example.test/api#fragment', 'https://example.test', 'https://example.test/api']) {
     await assert.rejects(configFor(value), /STATIONS_API_BASE_URL/);
   }
   const config = await configFor('https://example.test/api/stations/');
