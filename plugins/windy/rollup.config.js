@@ -22,7 +22,11 @@ function stationsApiBaseUrl() {
   if (url.username || url.password || url.search || url.hash) {
     throw new Error('STATIONS_API_BASE_URL must not contain credentials, a query, or a fragment');
   }
-  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  const base = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  if (!base.endsWith('/api/stations')) {
+    throw new Error(`STATIONS_API_BASE_URL must end with /api/stations (e.g. ${url.origin}/api/stations)`);
+  }
+  return base;
 }
 
 const apiBaseUrl = stationsApiBaseUrl();

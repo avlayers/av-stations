@@ -22,6 +22,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+/** The Worker serves its API under this path; the site root is static assets. */
+const API_PATH = '/api/stations';
+
 export const DEFAULT_WINDY_ORIGIN = 'https://www.windy.com';
 export const DEFAULT_MAX_AGE_SECONDS = 7_200;
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -61,7 +64,11 @@ export function normalizeBaseUrl(raw) {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new Error(`Unsupported base URL protocol: ${url.protocol}`);
   }
-  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  const base = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  if (!base.endsWith(API_PATH)) {
+    throw new Error(`Base URL must end with ${API_PATH} (e.g. ${url.origin}${API_PATH}), got ${base}`);
+  }
+  return base;
 }
 
 export function isCorsAllowed(allowOriginHeader, requestedOrigin) {
@@ -793,6 +800,17 @@ async function main() {
   });
 
   const baseUrl = values['base-url'] || process.env.STATIONS_API_BASE_URL;
+  try {
+    normalizeBaseUrl(baseUrl);
+  } catch (error) {
+    // A misconfigured base is a setup error, not a Worker outage: say so in one line.
+    console.error(error.message);
+    if (values['summary-file']) {
+      mkdirSync(dirname(resolve(values['summary-file'])), { recursive: true });
+      writeFileSync(resolve(values['summary-file']), `## Synthetic Deployed Worker Probe\n\n- **Status:** FAIL (setup): ${error.message}\n`, 'utf8');
+    }
+    process.exit(1);
+  }
   const report = await probeDeployedWorker({
     baseUrl,
     origin: values.origin,

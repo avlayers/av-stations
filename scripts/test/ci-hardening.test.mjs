@@ -10,6 +10,7 @@ import {
   WINDGURU_PRIMARY_SAMPLES,
   formatProbeSummaryMarkdown,
   isCorsAllowed,
+  normalizeBaseUrl,
   probeCatalogueOnce,
   probeDeployedWorker,
   selectRotatingCanaries,
@@ -169,6 +170,13 @@ test('GitHub Actions workflows harden checkout credentials, deploy ordering/path
     'http://127.0.0.1:*',
   ]) {
     assert.ok(corsOrigins.includes(expected), `wrangler.json CORS_ORIGIN missing ${expected}`);
+  }
+});
+
+test('normalizeBaseUrl requires the Worker API path, not the bare origin', () => {
+  assert.equal(normalizeBaseUrl(' https://stations.example/api/stations/ '), 'https://stations.example/api/stations');
+  for (const bad of ['https://stations.example', 'https://stations.example/', 'https://stations.example/api']) {
+    assert.throws(() => normalizeBaseUrl(bad), /must end with \/api\/stations \(e\.g\. https:\/\/stations\.example\/api\/stations\)/);
   }
 });
 
