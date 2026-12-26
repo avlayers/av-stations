@@ -209,6 +209,10 @@ test('AWC default remote discovery uses requested coverage and reports partial f
   const logs = [];
   await awcProvider.discover({ regions: ['AM'], includeRemoteDiscovery: true, environment: { ...environment([], [], logs), fetch: async () => new Response('', { status: 503 }) } });
   assert.ok(logs.some(event => event.message.includes('failed')));
+  const emptyLogs = [];
+  const empty = await awcProvider.discover({ regions: ['AM'], includeRemoteDiscovery: true, environment: { ...environment([], [], emptyLogs), fetch: async () => new Response(null, { status: 204 }) } });
+  assert.deepEqual(empty, []);
+  assert.deepEqual(emptyLogs.filter(event => event.code === 'upstream_failure'), [], 'a box with no METARs is a valid empty answer');
   assert.equal(parseAwcMetarEntry({ icaoId: 'TEST', lat: 40, lon: 44, obsTime: 1e30, wspd: 5 }), null);
 });
 
@@ -299,6 +303,7 @@ test('Armenia ClimateNet and Hydromet WMO SYNOP parsers and adapters normalize o
   const synopLines = [
     '37699,2026,10,26,15,00,AAXX 26151 37699 326// 31804 10084 20060 38154 40182 54000 333 91109=',
     '37699,2026,10,26,18,00,AAXX 26181 37699 329// 22706 11015 21032 38157 40195 52003 333 91112=',
+    '37789,2026,10,26,18,00,AAXX 26181 37789 329// 22706 11015 21032 38157 40195 52003 333 91112=',
   ].join('\n');
   const firstSynop = parseOgimetSynopLine(synopLines.split('\n')[0]);
   assert.equal(firstSynop.wmoId, '37699');
@@ -314,12 +319,22 @@ test('Armenia ClimateNet and Hydromet WMO SYNOP parsers and adapters normalize o
   assert.equal(batch.reading.temperatureC, -1.5);
   assert.equal(batch.history.points.length, 2);
 
+  const synopRequests = [];
+  const synopEnvironment = environment(synopLines, synopRequests);
   const loadedSynop = await loadHydrometAmStation(
     { station: { ...station('hydromet_am', '37699'), country: 'AM', timeZone: 'Asia/Yerevan' } },
-    { environment: environment(synopLines) },
+    { environment: synopEnvironment },
   );
   assert.equal(loadedSynop.status, 'ok');
   assert.equal(loadedSynop.reading.windAvgMps, 6);
+  // Every station in the country shares one cached state batch, not one request each.
+  const otherSynop = await loadHydrometAmStation(
+    { station: { ...station('hydromet_am', '37789'), country: 'AM', timeZone: 'Asia/Yerevan' } },
+    { environment: synopEnvironment },
+  );
+  assert.equal(otherSynop.status, 'ok');
+  assert.equal(synopRequests.length, 1);
+  assert.equal(new URL(synopRequests[0]).searchParams.get('state'), 'Arme');
 });
 
 test('Synoptic API keys exchange via /v2/auth and Synoptic/WU discovery parsers preserve station metadata and aliases', async () => {

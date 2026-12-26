@@ -10,6 +10,7 @@ import {
 import {
   fetchUpstreamText,
   logUpstreamFailure,
+  type ResolvedEnvironment,
   type StationAdapterOptions,
   type StationConfigInput,
 } from '@azohra/meteo.station/server';
@@ -221,7 +222,10 @@ export function parseOgimetSynopBatch(
   let latestReading: Reading | null = null;
   let latestMs = -Infinity;
 
+  // A country batch holds every station; skip other stations' rows before parsing.
+  const prefix = expectedWmoId ? `${expectedWmoId},` : '';
   for (const line of lines) {
+    if (prefix && !line.trimStart().startsWith(prefix)) continue;
     const parsed = parseOgimetSynopLine(line);
     if (!parsed) continue;
     if (expectedWmoId && parsed.wmoId !== expectedWmoId) continue;
@@ -295,24 +299,42 @@ export function catalogueStationFromWmoMeta(
   };
 }
 
-export function createOgimetSynopLoader(
-  options: Pick<OgimetSynopProviderOptions, 'vendor' | 'sourceLabel' | 'cacheTtlSeconds'>,
-) {
+type OgimetSynopLoaderOptions = Pick<OgimetSynopProviderOptions, 'vendor' | 'sourceLabel' | 'stateQuery' | 'cacheTtlSeconds'>;
+
+/**
+ * One `state=` request returns every station in the country. Discovery and
+ * station loads share it (and its cache entry), so a crawl sample or a map
+ * view costs one Ogimet request instead of one per station: the per-origin
+ * queue otherwise outlasts the fetch timeout after about four stations.
+ */
+function fetchOgimetStateBatch(
+  environment: ResolvedEnvironment,
+  options: Pick<OgimetSynopProviderOptions, 'vendor' | 'sourceLabel' | 'stateQuery'> & { readonly cacheTtlSeconds: number },
+  getsynopUrl = OGIMET_GETSYNOP_URL,
+): Promise<string> {
+  const url = new URL(getsynopUrl);
+  url.searchParams.set('state', options.stateQuery);
+  url.searchParams.set('begin', formatOgimetBeginUtc(environment.now().getTime() - 48 * 3_600_000));
+  return fetchUpstreamText(environment, {
+    url,
+    cacheKey: `${options.vendor}/synop/state/${encodeURIComponent(options.stateQuery)}`,
+    cacheTtlSeconds: options.cacheTtlSeconds,
+    subject: `${options.sourceLabel} WMO SYNOP state batch`,
+    timeoutMs: 12_000,
+    limitBytes: 2 * 1024 * 1024,
+  });
+}
+
+export function createOgimetSynopLoader(options: OgimetSynopLoaderOptions) {
   const cacheTtlSeconds = options.cacheTtlSeconds ?? DEFAULT_CACHE_TTL_SECONDS;
   return defineStationAdapter<OgimetSynopStationConfig, OgimetSynopAdapterOptions>({
     meta: ({ station }) => stationMetaFromCatalogue(station, options.sourceLabel),
     load: async ({ station }, { environment, options: adapterOptions }) => {
-      const url = new URL(adapterOptions.getsynopUrl ?? OGIMET_GETSYNOP_URL);
-      url.searchParams.set('block', station.nativeId);
-      url.searchParams.set('begin', formatOgimetBeginUtc(environment.now().getTime() - 48 * 3_600_000));
-
-      const text = await fetchUpstreamText(environment, {
-        url,
-        cacheKey: `${options.vendor}/synop/${station.nativeId}`,
-        cacheTtlSeconds,
-        subject: `${options.sourceLabel} SYNOP ${station.nativeId}`,
-      });
-
+      const text = await fetchOgimetStateBatch(
+        environment,
+        { ...options, cacheTtlSeconds },
+        adapterOptions.getsynopUrl,
+      );
       const { reading, history } = parseOgimetSynopBatch(text, station.nativeId);
       return { reading, history };
     },
@@ -366,16 +388,7 @@ export function createOgimetSynopProvider(
         const environment = resolveEnvironment(discoverOptions.environment);
         const nowMs = environment.now().getTime();
         try {
-          const url = new URL(OGIMET_GETSYNOP_URL);
-          url.searchParams.set('state', options.stateQuery);
-          url.searchParams.set('begin', formatOgimetBeginUtc(nowMs - 72 * 3_600_000));
-
-          const text = await fetchUpstreamText(environment, {
-            url,
-            cacheKey: `${options.vendor}/synop/state/${encodeURIComponent(options.stateQuery)}`,
-            cacheTtlSeconds: 1_800,
-            subject: `${options.sourceLabel} WMO SYNOP state batch`,
-          });
+          const text = await fetchOgimetStateBatch(environment, { ...options, cacheTtlSeconds });
 
           const latestByWmo = new Map<string, string>();
           for (const line of text.trim().split(/\r?\n/)) {

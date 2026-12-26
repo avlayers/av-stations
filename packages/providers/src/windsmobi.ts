@@ -254,7 +254,8 @@ export const loadWindsMobiStation = defineStationAdapter<
   meta: ({ station }) => stationMetaFromCatalogue(station, 'Winds.mobi'),
   load: async ({ station }, { environment, mode, options, historyHours }) => {
     const base = (options.baseUrl ?? WINDSMOBI_STATIONS_URL).replace(/\/$/, '');
-    const stationUrl = `${base}/${encodeURIComponent(station.nativeId)}`;
+    // Winds.mobi answers the slashless form with a 307, and redirects are not followed.
+    const stationUrl = `${base}/${encodeURIComponent(station.nativeId)}/`;
     const text = await fetchUpstreamText(environment, {
       url: stationUrl,
       cacheKey: `windsmobi/station/${station.nativeId}`,
@@ -272,7 +273,7 @@ export const loadWindsMobiStation = defineStationAdapter<
         const duration = Math.round(historyHours * 3600);
         if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error('Invalid history duration');
         const histText = await fetchUpstreamText(environment, {
-          url: `${stationUrl}/historic/?duration=${duration}&keys=w-dir&keys=w-avg&keys=w-max&keys=temp&keys=hum&keys=pres`,
+          url: `${stationUrl}historic/?duration=${duration}&keys=w-dir&keys=w-avg&keys=w-max&keys=temp&keys=hum&keys=pres`,
           cacheKey: `windsmobi/history/${station.nativeId}/${duration}`,
           cacheTtlSeconds: 180,
           subject: `Winds.mobi history ${station.nativeId}`,

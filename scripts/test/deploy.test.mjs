@@ -10,6 +10,7 @@ import {
   buildDeployArtifacts,
   publishRevisionedArtifacts,
   putObjectArgs,
+  verifyUploadedArtifact,
 } from '../export-deploy-catalogue.mjs';
 import { loadExplorerCatalogue } from '../serve-explorer.mjs';
 import {
@@ -734,6 +735,23 @@ test('simulated upload failure after 1, 2, or 3 R2 putObject calls leaves Worker
     JSON.parse(gunzipSync(Buffer.from(await new Response(pubLive2.body).arrayBuffer())).toString('utf8')).generatedAt,
     '2026-10-28T08:00:00.000Z',
   );
+});
+
+test('gzip artifacts verify whether R2 hands them back compressed or decompressed', () => {
+  // wrangler r2 object get can hand back a gzip object already decoded.
+  const built = buildDeployArtifacts({ ...catalogue, generatedAt: '2026-10-27T08:00:00.000Z' });
+  const gzipped = built.artifacts.filter(artifact => artifact.contentEncoding === 'gzip');
+  assert.deepEqual(gzipped.map(artifact => artifact.kind), ['live', 'liveGeojson', 'mapDirectory', 'mapDirectoryAll']);
+  for (const artifact of gzipped) {
+    verifyUploadedArtifact(artifact, artifact.bytes, built.generatedAt, built.liveStations);
+    verifyUploadedArtifact(artifact, gunzipSync(artifact.bytes), built.generatedAt, built.liveStations);
+    const corrupt = Buffer.from(gunzipSync(artifact.bytes));
+    corrupt[corrupt.length - 1] ^= 1;
+    assert.throws(() => verifyUploadedArtifact(artifact, corrupt, built.generatedAt, built.liveStations), /SHA-256/);
+    assert.throws(() => verifyUploadedArtifact(artifact, artifact.bytes.subarray(0, 20), built.generatedAt, built.liveStations), /SHA-256/);
+  }
+  const json = built.artifacts.find(artifact => artifact.kind === 'json');
+  assert.throws(() => verifyUploadedArtifact(json, Buffer.from(`${json.text} `), built.generatedAt, built.liveStations), /SHA-256/);
 });
 
 test('loadExplorerCatalogue hydrates alternateSources from checkpoints, skips moved aliases, and buildDeployArtifacts strips them from public outputs', () => {

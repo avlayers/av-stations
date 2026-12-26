@@ -227,6 +227,10 @@ export const loadAwcStation = defineStationAdapter<AwcStationConfig, AwcAdapterO
   },
 });
 
+function isEmptyAwcResponse(error: unknown): boolean {
+  return error instanceof Error && error.message === 'AWC regional METAR discovery returned no body';
+}
+
 function formatAwcBbox(bounds: Bounds): string {
   // AWC bbox parameter uses south,west,north,east
   const [west, south, east, north] = bounds;
@@ -283,6 +287,8 @@ export const awcProvider: StationNetworkProvider = {
           const text = await fetchUpstreamText(environment, {
             url, cacheKey: `awc/bbox/${formatAwcBbox(bounds)}`, cacheTtlSeconds: 300,
             subject: 'AWC regional METAR discovery', limitBytes: 2 * 1024 * 1024,
+            // A saturated box returns up to ~1 MB, which can outlast the 4 s default.
+            timeoutMs: 12_000,
           });
           const parsed = parseAwcMetarList(text, (error, index) => {
             environment.logger({
@@ -310,6 +316,9 @@ export const awcProvider: StationNetworkProvider = {
             queue.push(...next.map(bounds => ({ bounds, depth: depth + 1 })));
           }
         } catch (error) {
+          // AWC answers 204 No Content for a box with no METARs (NZ outlying
+          // islands); the shared fetch reports that as "returned no body".
+          if (isEmptyAwcResponse(error)) continue;
           logUpstreamFailure(environment, 'AWC discovery failed', error);
         }
       }

@@ -442,6 +442,7 @@ export const ARMENIA_WMO_SYNOP_STATIONS: readonly HydrometAmStationMeta[] = [
 export const loadHydrometAmStation = createOgimetSynopLoader({
   vendor: 'hydromet_am',
   sourceLabel: 'Armenia Hydromet (WMO SYNOP)',
+  stateQuery: 'Arme',
   cacheTtlSeconds: 900,
 });
 

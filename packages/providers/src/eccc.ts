@@ -112,7 +112,8 @@ export function parseEcccSwobStations(text: string): CatalogueStation[] {
       longitude,
       elevationM,
       country,
-      region: typeof props.province_territory === 'string' ? props.province_territory : typeof props.prov === 'string' ? props.prov : null,
+      // Some SWOB rows (test sites, a few US-sited stations) carry an empty province.
+      region: nonEmptyString(props.province_territory) ?? nonEmptyString(props.prov),
       timeZone: null,
       pageUrl: 'https://api.weather.gc.ca/collections/swob-realtime',
       category: 'synoptic',
@@ -132,6 +133,10 @@ export function parseEcccSwobStations(text: string): CatalogueStation[] {
     });
   }
   return stations;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function swobWind(props: Record<string, unknown>, keys: readonly string[]): number | null {
