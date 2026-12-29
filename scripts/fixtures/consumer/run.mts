@@ -17,7 +17,7 @@ import {
 assert.deepEqual(INITIAL_SCOPE_REGIONS, ['US', 'CA', 'MX', 'AM', 'NZ']);
 assert.equal(inferRegionCode({ latitude: 40.2727, longitude: 44.7074 }, 'AM'), 'AM');
 assert.equal(inferRegionCode({ latitude: 40.2727, longitude: 44.7074 }), null);
-assert.equal(formatStationUid('windnerd', 'tiger-mountain'), 'windnerd:tiger-mountain');
+assert.equal(formatStationUid('windnerd', 'bridal-lz'), 'windnerd:bridal-lz');
 assert.deepEqual(parseStationUid('holfuy:1652'), { vendor: 'holfuy', nativeId: '1652' });
 
 const environment = {

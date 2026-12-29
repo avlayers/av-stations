@@ -7,63 +7,6 @@ import { formatStationUid, type CatalogueStation } from '@stations/contracts';
 export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
   // United States (WA, OR, UT, CA, VA, NC)
   {
-    uid: formatStationUid('windnerd', 'tiger-mountain'),
-    vendor: 'windnerd',
-    nativeId: 'tiger-mountain',
-    name: 'Tiger Mountain North Launch',
-    latitude: 47.4995,
-    longitude: -122.009,
-    elevationM: 730,
-    country: 'US',
-    region: 'WA',
-    timeZone: 'America/Los_Angeles',
-    pageUrl: 'https://windnerd.net/stations/tiger-mountain',
-    capabilities: {
-      gustLull: true,
-      temperature: true,
-      conditions: true,
-      history: true,
-      live: true,
-      battery: true,
-      recentSummaries: true,
-    },
-    samplingWindowSeconds: 60,
-    recommendedPollSeconds: 60,
-    declaredFavorableDirections: [{ fromDeg: 290, toDeg: 20 }],
-    locator: {
-      stationKey: 'tiger-mountain',
-      locationId: 201,
-    },
-  },
-  {
-    uid: formatStationUid('windnerd', 'sdpr'),
-    vendor: 'windnerd',
-    nativeId: 'sdpr',
-    name: 'Pierre, South Dakota',
-    latitude: 41.88,
-    longitude: -87.63,
-    elevationM: 520,
-    country: 'US',
-    region: 'SD',
-    timeZone: 'America/Chicago',
-    pageUrl: 'https://windnerd.net/stations/sdpr',
-    capabilities: {
-      gustLull: true,
-      temperature: true,
-      conditions: true,
-      history: true,
-      live: true,
-      battery: true,
-      recentSummaries: true,
-    },
-    samplingWindowSeconds: 60,
-    recommendedPollSeconds: 60,
-    locator: {
-      stationKey: 'sdpr',
-      locationId: 105,
-    },
-  },
-  {
     uid: formatStationUid('tempest', '89104'),
     vendor: 'tempest',
     nativeId: '89104',
@@ -199,7 +142,7 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     country: 'CA',
     region: 'BC',
     timeZone: 'America/Vancouver',
-    pageUrl: 'https://windnerd.net/stations/bridal-lz',
+    pageUrl: 'https://windnerd.net/en/bridal-lz',
     capabilities: {
       gustLull: true,
       temperature: true,
@@ -345,7 +288,7 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     },
   },
 
-  // Armenia (Hatis, Aparan, Sevan / Tsovagyugh, Yerevan Zvartnots, Gyumri)
+  // Armenia (Hatis, Aparan, Yerevan Zvartnots, Gyumri)
   {
     uid: formatStationUid('holfuy', '1652'),
     vendor: 'holfuy',
@@ -394,35 +337,6 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     recommendedPollSeconds: 60,
     locator: {
       stationId: '904',
-    },
-  },
-  {
-    uid: formatStationUid('windnerd', 'sevan-tsovagyugh'),
-    vendor: 'windnerd',
-    nativeId: 'sevan-tsovagyugh',
-    name: 'Sevan Upper / Tsovagyugh',
-    latitude: 40.5891,
-    longitude: 44.9515,
-    elevationM: 2290,
-    country: 'AM',
-    region: 'Gegharkunik',
-    timeZone: 'Asia/Yerevan',
-    pageUrl: 'https://windnerd.net/stations/sevan-tsovagyugh',
-    capabilities: {
-      gustLull: true,
-      temperature: true,
-      conditions: true,
-      history: true,
-      live: true,
-      battery: true,
-      recentSummaries: true,
-    },
-    samplingWindowSeconds: 60,
-    recommendedPollSeconds: 60,
-    declaredFavorableDirections: [{ fromDeg: 140, toDeg: 220 }],
-    locator: {
-      stationKey: 'sevan-tsovagyugh',
-      locationId: 405,
     },
   },
   {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parseCatalogueStation } from '@stations/contracts';
+import { inferRegionCode } from '@stations/geography';
 import {
   INITIAL_SEED_STATIONS,
   classifySynopticResponse,
@@ -312,6 +314,48 @@ test('default seeds contain no executable example.com endpoints or public Holfuy
   }
 });
 
+test('default seeds exclude removed WindNerd stations and satisfy metadata and coordinate invariants', () => {
+  const uids = new Set();
+  const windnerdLocationIds = new Set();
+
+  for (const station of INITIAL_SEED_STATIONS) {
+    assert.ok(parseCatalogueStation(station), `${station.uid} must satisfy catalogue schema`);
+    assert.equal(uids.has(station.uid), false, `duplicate seed uid ${station.uid}`);
+    uids.add(station.uid);
+    assert.equal(station.uid, `${station.vendor}:${station.nativeId}`);
+    assert.equal(
+      inferRegionCode({ latitude: station.latitude, longitude: station.longitude }, station.country),
+      station.country,
+      `${station.uid} coordinates must fall inside declared country ${station.country}`,
+    );
+
+    if (station.vendor === 'windnerd') {
+      assert.equal(station.locator.stationKey, station.nativeId);
+      assert.equal(station.pageUrl, `https://windnerd.net/en/${station.nativeId}`);
+      assert.ok(
+        Number.isSafeInteger(station.locator.locationId) && station.locator.locationId > 0,
+        `${station.uid} must have a positive integer locationId`,
+      );
+      assert.equal(
+        windnerdLocationIds.has(station.locator.locationId),
+        false,
+        `duplicate WindNerd locationId ${station.locator.locationId}`,
+      );
+      windnerdLocationIds.add(station.locator.locationId);
+    }
+  }
+
+  assert.ok(windnerdLocationIds.size > 0);
+
+  // Removed wrong-station / mismatched-coordinate / dead WindNerd seeds (#72).
+  assert.equal(uids.has('windnerd:tiger-mountain'), false);
+  assert.equal(uids.has('windnerd:sdpr'), false);
+  assert.equal(uids.has('windnerd:sevan-tsovagyugh'), false);
+  assert.equal(windnerdLocationIds.has(201), false);
+  assert.equal(windnerdLocationIds.has(105), false);
+  assert.equal(windnerdLocationIds.has(405), false);
+});
+
 test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elevations, and filter inverted ocean coordinates', () => {
   // IEM USCRN feet -> meters, and AK_DCP Unix timestamp -> null
   const uscrnStations = parseIemNetworkGeoJson(
@@ -499,7 +543,23 @@ test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elev
 
   // filterCatalogueStations rejects Null Island and inverted ocean points even with country: 'US',
   // while admitting western Aleutian PASY (+174.12°E) in US.
-  const base = INITIAL_SEED_STATIONS[0];
+  const base = {
+    uid: 'custom:base',
+    vendor: 'custom',
+    nativeId: 'base',
+    name: 'Synthetic Base',
+    latitude: 47.449,
+    longitude: -122.309,
+    elevationM: 100,
+    country: 'US',
+    region: 'WA',
+    timeZone: 'America/Los_Angeles',
+    pageUrl: null,
+    capabilities: { gustLull: true, temperature: true, conditions: true, history: false },
+    samplingWindowSeconds: 60,
+    recommendedPollSeconds: 60,
+    locator: {},
+  };
   const candidates = [
     { ...base, uid: 'synoptic:CNEN7F2', vendor: 'synoptic', nativeId: 'CNEN7F2', country: 'US', latitude: 0, longitude: 0 },
     { ...base, uid: 'synoptic:E7440', vendor: 'synoptic', nativeId: 'E7440', country: 'US', latitude: 88.6905, longitude: 32.459 },

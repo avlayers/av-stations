@@ -576,10 +576,12 @@ test('buildDeployArtifacts enforces per-vendor required locator validation', () 
   );
 
   // Missing required field on a locator-dependent vendor (windnerd requires locationId).
+  const firstWindnerdIdx = catalogue.stations.findIndex(s => s.vendor === 'windnerd');
+  assert.ok(firstWindnerdIdx >= 0);
   const badWindnerd = {
     ...catalogue,
     stations: catalogue.stations.map((s, idx) =>
-      s.vendor === 'windnerd' && idx === 0 ? { ...s, locator: { stationKey: s.nativeId } } : s,
+      idx === firstWindnerdIdx ? { ...s, locator: { stationKey: s.nativeId } } : s,
     ),
   };
   assert.throws(

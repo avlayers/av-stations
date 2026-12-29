@@ -129,10 +129,12 @@ test('createCatalogueIndex supports filtering by country, vendor, and limit', ()
     stations: INITIAL_SEED_STATIONS,
   });
 
-  const usWindnerd = index.all({ countries: ['US'], vendors: ['windnerd'] });
-  assert.equal(usWindnerd.length, 2);
-  assert.equal(index.byUid('windnerd:tiger-mountain')?.name, 'Tiger Mountain North Launch');
-  assert.equal(index.toGeoJson(usWindnerd).features.length, 2);
+  const usHolfuy = index.all({ countries: ['US'], vendors: ['holfuy'] });
+  assert.equal(usHolfuy.length, 4);
+  assert.ok(index.all({ vendors: ['holfuy'] }).length > usHolfuy.length);
+  assert.equal(index.byUid('windnerd:bridal-lz')?.name, 'Bridal Falls LZ (Chilliwack)');
+  assert.equal(index.toGeoJson(usHolfuy).features.length, 4);
+  assert.equal(index.all({ countries: ['US'], vendors: ['holfuy'], limit: 1 }).length, 1);
 });
 
 
@@ -378,11 +380,31 @@ test('malformed cache age never corrupts a valid response or changes catalogue t
 });
 
 
+function syntheticStation(id, overrides = {}) {
+  return {
+    uid: `custom:${id}`,
+    vendor: 'custom',
+    nativeId: id,
+    name: id,
+    latitude: 40,
+    longitude: 44,
+    elevationM: null,
+    country: 'AM',
+    region: null,
+    timeZone: null,
+    pageUrl: null,
+    capabilities: { gustLull: false, temperature: false, conditions: false, history: false },
+    samplingWindowSeconds: null,
+    recommendedPollSeconds: 60,
+    locator: {},
+    ...overrides,
+  };
+}
+
 test('catalogue aliases resolve without overriding canonical IDs and all spatial methods share filters', () => {
-  const base = INITIAL_SEED_STATIONS[0];
   const launchContext = { nearestLaunchSlug: 'launch', nearestLaunchName: 'Launch', distanceKm: 2, bearingDeg: 0 };
-  const wrong = { ...base, uid: 'custom:wrong', vendor: 'custom', nativeId: 'wrong', latitude: 40, longitude: 44, category: 'pws' };
-  const target = { ...base, uid: 'custom:target', vendor: 'custom', nativeId: 'target', latitude: 40.01, longitude: 44, category: 'freeflight', aliases: ['custom:old', 'custom:wrong'], launchContext };
+  const wrong = syntheticStation('wrong', { latitude: 40, longitude: 44, category: 'pws' });
+  const target = syntheticStation('target', { latitude: 40.01, longitude: 44, category: 'freeflight', aliases: ['custom:old', 'custom:wrong'], launchContext });
   const index = createCatalogueIndex({ schemaVersion: 1, generatedAt: '2026-10-26T18:05:00Z', regions: [], stations: [wrong, target] });
   assert.equal(index.byUid('custom:old'), target);
   assert.equal(index.byUidMap.get('custom:old'), target);
@@ -428,10 +450,9 @@ test('endpointUrl includes station query parameter for current, live, and histor
 });
 
 test('inBounds ranks candidates by distance from bounds center before applying limit', () => {
-  const base = INITIAL_SEED_STATIONS[0];
-  const swCorner = { ...base, uid: 'custom:sw', vendor: 'custom', nativeId: 'sw', latitude: 40.1, longitude: 40.1 };
-  const center = { ...base, uid: 'custom:center', vendor: 'custom', nativeId: 'center', latitude: 42.0, longitude: 42.0 };
-  const neCorner = { ...base, uid: 'custom:ne', vendor: 'custom', nativeId: 'ne', latitude: 43.9, longitude: 43.9 };
+  const swCorner = syntheticStation('sw', { latitude: 40.1, longitude: 40.1 });
+  const center = syntheticStation('center', { latitude: 42.0, longitude: 42.0 });
+  const neCorner = syntheticStation('ne', { latitude: 43.9, longitude: 43.9 });
   const index = createCatalogueIndex({
     schemaVersion: 1,
     generatedAt: '2026-10-26T18:05:00Z',
