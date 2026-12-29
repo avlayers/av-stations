@@ -129,11 +129,12 @@ test('createCatalogueIndex supports filtering by country, vendor, and limit', ()
     stations: INITIAL_SEED_STATIONS,
   });
 
-  const usRaws = index.all({ countries: ['US'], vendors: ['raws'] });
-  assert.equal(usRaws.length, 2);
+  const usHolfuy = index.all({ countries: ['US'], vendors: ['holfuy'] });
+  assert.equal(usHolfuy.length, 4);
+  assert.ok(index.all({ vendors: ['holfuy'] }).length > usHolfuy.length);
   assert.equal(index.byUid('windnerd:bridal-lz')?.name, 'Bridal Falls LZ (Chilliwack)');
-  assert.equal(index.toGeoJson(usRaws).features.length, 2);
-  assert.equal(index.all({ countries: ['US'], vendors: ['raws'], limit: 1 }).length, 1);
+  assert.equal(index.toGeoJson(usHolfuy).features.length, 4);
+  assert.equal(index.all({ countries: ['US'], vendors: ['holfuy'], limit: 1 }).length, 1);
 });
 
 

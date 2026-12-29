@@ -257,7 +257,7 @@ test('probeDeployedWorker verifies live ages, classifies WindGuru upstream_error
   const staleIso = '2026-12-14T06:00:00.000Z';
 
   // Catalogue includes US/CA/MX/NZ + WindGuru primaries + awc:UDYZ & openwindmap:904,
-  // but is missing holfuy:1652 (Hatis 300) and windnerd:sevan-tsovagyugh (Sevan Upper).
+  // but is missing holfuy:1652 (Hatis 300).
   const liveCatalogue = {
     generatedAt: nowIso,
     stations: [
@@ -274,9 +274,8 @@ test('probeDeployedWorker verifies live ages, classifies WindGuru upstream_error
   // Verify rotating selection includes missing Armenia seeds with inCatalogue=false.
   const canaries = selectRotatingCanaries(liveCatalogue.stations, { rotationKey: '2026-12-14', stationsPerVendor: 1 });
   const hatis = canaries.find(c => c.uid === 'holfuy:1652');
-  const sevan = canaries.find(c => c.uid === 'windnerd:sevan-tsovagyugh');
   assert.equal(hatis?.inCatalogue, false);
-  assert.equal(sevan?.inCatalogue, false);
+  assert.equal(canaries.some(c => c.uid === 'windnerd:sevan-tsovagyugh'), false);
 
   const mockFetch = async input => {
     const url = new URL(typeof input === 'string' ? input : input.url);
@@ -323,7 +322,6 @@ test('probeDeployedWorker verifies live ages, classifies WindGuru upstream_error
   const bySeed = new Map(report.diagnostics.armeniaSeeds.map(s => [s.uid, s]));
   assert.equal(bySeed.size, ARMENIA_LAUNCH_SEEDS.length);
   assert.equal(bySeed.get('holfuy:1652').status, 'missing_from_catalogue');
-  assert.equal(bySeed.get('windnerd:sevan-tsovagyugh').status, 'missing_from_catalogue');
   assert.equal(bySeed.get('openwindmap:904').status, 'stale');
   assert.equal(bySeed.get('awc:UDYZ').status, 'ok');
   assert.equal(bySeed.get('awc:UDYZ').ageSeconds, 600);

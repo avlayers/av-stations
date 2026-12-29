@@ -331,6 +331,7 @@ test('default seeds exclude removed WindNerd stations and satisfy metadata and c
 
     if (station.vendor === 'windnerd') {
       assert.equal(station.locator.stationKey, station.nativeId);
+      assert.equal(station.pageUrl, `https://windnerd.net/en/${station.nativeId}`);
       assert.ok(
         Number.isSafeInteger(station.locator.locationId) && station.locator.locationId > 0,
         `${station.uid} must have a positive integer locationId`,
@@ -344,11 +345,15 @@ test('default seeds exclude removed WindNerd stations and satisfy metadata and c
     }
   }
 
-  // Removed wrong-station / mismatched-coordinate WindNerd seeds (#72).
+  assert.ok(windnerdLocationIds.size > 0);
+
+  // Removed wrong-station / mismatched-coordinate / dead WindNerd seeds (#72).
   assert.equal(uids.has('windnerd:tiger-mountain'), false);
   assert.equal(uids.has('windnerd:sdpr'), false);
+  assert.equal(uids.has('windnerd:sevan-tsovagyugh'), false);
   assert.equal(windnerdLocationIds.has(201), false);
   assert.equal(windnerdLocationIds.has(105), false);
+  assert.equal(windnerdLocationIds.has(405), false);
 });
 
 test('providers convert USCRN feet, reject FLT_MAX/timestamp/feet-as-meters elevations, and filter inverted ocean coordinates', () => {

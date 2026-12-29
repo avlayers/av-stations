@@ -142,7 +142,7 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     country: 'CA',
     region: 'BC',
     timeZone: 'America/Vancouver',
-    pageUrl: 'https://windnerd.net/stations/bridal-lz',
+    pageUrl: 'https://windnerd.net/en/bridal-lz',
     capabilities: {
       gustLull: true,
       temperature: true,
@@ -288,7 +288,7 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     },
   },
 
-  // Armenia (Hatis, Aparan, Sevan / Tsovagyugh, Yerevan Zvartnots, Gyumri)
+  // Armenia (Hatis, Aparan, Yerevan Zvartnots, Gyumri)
   {
     uid: formatStationUid('holfuy', '1652'),
     vendor: 'holfuy',
@@ -337,35 +337,6 @@ export const INITIAL_SEED_STATIONS: readonly CatalogueStation[] = [
     recommendedPollSeconds: 60,
     locator: {
       stationId: '904',
-    },
-  },
-  {
-    uid: formatStationUid('windnerd', 'sevan-tsovagyugh'),
-    vendor: 'windnerd',
-    nativeId: 'sevan-tsovagyugh',
-    name: 'Sevan Upper / Tsovagyugh',
-    latitude: 40.5891,
-    longitude: 44.9515,
-    elevationM: 2290,
-    country: 'AM',
-    region: 'Gegharkunik',
-    timeZone: 'Asia/Yerevan',
-    pageUrl: 'https://windnerd.net/stations/sevan-tsovagyugh',
-    capabilities: {
-      gustLull: true,
-      temperature: true,
-      conditions: true,
-      history: true,
-      live: true,
-      battery: true,
-      recentSummaries: true,
-    },
-    samplingWindowSeconds: 60,
-    recommendedPollSeconds: 60,
-    declaredFavorableDirections: [{ fromDeg: 140, toDeg: 220 }],
-    locator: {
-      stationKey: 'sevan-tsovagyugh',
-      locationId: 405,
     },
   },
   {

@@ -6,8 +6,7 @@
  *      single-encoded JSON (catching double-compressed gzip), and non-empty stations.
  *   2. Rotating canary stations per active vendor plus priority regions
  *      (US, CA, MX, AM, NZ), explicitly surfacing WindGuru Worker status and
- *      Armenia launch seeds (`holfuy:1652`, `openwindmap:904`,
- *      `windnerd:sevan-tsovagyugh`, `awc:UDYZ`).
+ *      Armenia launch seeds (`holfuy:1652`, `openwindmap:904`, `awc:UDYZ`).
  *
  * Zero workspace-package dependencies so it runs standalone in CI jobs without
  * building packages first.
@@ -36,7 +35,6 @@ export const PRIORITY_REGIONS = ['US', 'CA', 'MX', 'AM', 'NZ'];
 export const ARMENIA_LAUNCH_SEEDS = [
   { uid: 'holfuy:1652', vendor: 'holfuy', country: 'AM', label: 'Hatis 300 Launch (AM seed)' },
   { uid: 'openwindmap:904', vendor: 'openwindmap', country: 'AM', label: 'Aparan / Lernaglukh Ridge (AM seed)' },
-  { uid: 'windnerd:sevan-tsovagyugh', vendor: 'windnerd', country: 'AM', label: 'Sevan Upper / Tsovagyugh (AM seed)' },
   { uid: 'awc:UDYZ', vendor: 'awc', country: 'AM', label: 'Yerevan Zvartnots International (AM seed)' },
 ];
 
