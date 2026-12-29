@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  INITIAL_SEED_STATIONS,
   assertAllowedUpstreamUrl,
   campbellConfigFromCatalogue,
   conaguaProvider,
@@ -21,6 +20,23 @@ import {
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fast = fetch => createProviderFetch({ fetch, minIntervalMs: 0, baseDelayMs: 0 });
 const quiet = { logger: () => {} };
+const syntheticBaseStation = {
+  uid: 'custom:test',
+  vendor: 'custom',
+  nativeId: 'test',
+  name: 'Synthetic Test Station',
+  latitude: 47.449,
+  longitude: -122.309,
+  elevationM: 100,
+  country: 'US',
+  region: 'WA',
+  timeZone: 'America/Los_Angeles',
+  pageUrl: null,
+  capabilities: { gustLull: true, temperature: true, conditions: true, history: false },
+  samplingWindowSeconds: 60,
+  recommendedPollSeconds: 60,
+  locator: {},
+};
 
 test('transient statuses retry within the attempt bound and discard failed bodies', async () => {
   for (const status of [408, 429, 500, 502, 503, 504]) {
@@ -389,9 +405,8 @@ test('providerFetch defaults redirect to manual and rejects cross-origin 302 red
   assert.deepEqual(seenRedirects, ['manual']);
 
   // Keyed provider adapters fail closed on cross-origin 302 redirects without following them.
-  const baseStation = INITIAL_SEED_STATIONS[0];
   const mkStation = (vendor, nativeId = 'test', locator = {}) => ({
-    ...baseStation,
+    ...syntheticBaseStation,
     uid: `${vendor}:${nativeId}`,
     vendor,
     nativeId,
@@ -436,9 +451,8 @@ test('providerFetch defaults redirect to manual and rejects cross-origin 302 red
 });
 
 test('locator-driven adapters reject untrusted hostnames, IP literals and non-HTTPS URLs before fetching', async () => {
-  const baseStation = INITIAL_SEED_STATIONS[0];
   const mkStation = (vendor, locator) => ({
-    ...baseStation,
+    ...syntheticBaseStation,
     uid: `${vendor}:ssrf-test`,
     vendor,
     nativeId: 'ssrf-test',
