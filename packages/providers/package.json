@@ -120,7 +120,7 @@
   },
   "scripts": {
     "build": "node ../../scripts/build-packages.mjs @stations/providers",
-    "check": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit",
     "test": "pnpm build && node --test test/*.test.mjs"
   },
   "dependencies": {

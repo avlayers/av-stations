@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Windy.com station observation overlay",
   "scripts": {
-    "start": "rollup -w -c",
-    "build": "rollup -c --environment SERVE:false && node -e \"require('node:fs').copyFileSync('package.json','dist/package.json')\"",
-    "build:check": "cross-env STATIONS_API_BASE_URL=https://stations.invalid/api/stations rollup -c --environment SERVE:false && node -e \"require('node:fs').copyFileSync('package.json','dist/package.json')\"",
+    "dev": "rollup -w -c",
+    "build": "rollup -c --environment SERVE:false",
+    "build:check": "cross-env STATIONS_API_BASE_URL=https://stations.invalid/api/stations rollup -c --environment SERVE:false",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node --test test/*.test.mjs",
     "check": "pnpm typecheck && pnpm test"

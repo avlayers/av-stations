@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import resolve from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
@@ -58,6 +59,16 @@ function assertBrowserSafeBundle() {
   };
 }
 
+/** Windy loads the plugin with its package.json beside it. */
+function copyManifest() {
+  return {
+    name: 'copy-manifest',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'package.json', source: readFileSync('package.json', 'utf8') });
+    },
+  };
+}
+
 export default {
   input: 'src/plugin.svelte',
   output: [
@@ -65,6 +76,7 @@ export default {
       file: 'dist/plugin.js',
       format: 'module',
       sourcemap: true,
+      plugins: [copyManifest()],
     },
     {
       file: 'dist/plugin.min.js',
