@@ -97,7 +97,7 @@ provider credentials stay on the Worker. Its bounded request scheduler is owned
 by [`data.ts`](../plugins/windy/src/data.ts), independently of the explorer.
 
 Build the libraries, then set `STATIONS_API_BASE_URL` to the real HTTPS Worker
-origin plus `/api/stations` and run `pnpm --filter @stations/windy-plugin start`.
+origin plus `/api/stations` and run `pnpm --filter @stations/windy-plugin dev`.
 Open [Windy developer mode](https://www.windy.com/developer-mode), trust the local
 development certificate, and load `https://localhost:9999/plugin.js`. The API must
 also be HTTPS and allow Windy's cross-origin requests; plain HTTP localhost is
